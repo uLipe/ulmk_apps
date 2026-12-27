@@ -46,6 +46,7 @@ static ULMK_PRIVATE volatile uint32_t g_reads;
 static ULMK_PRIVATE volatile uint32_t g_leak;
 static ULMK_PRIVATE volatile uint32_t g_spins;
 static ULMK_PRIVATE ulmk_notif_t g_go;
+static ULMK_PRIVATE ulmk_notif_t g_events;
 
 static void puts_u32(uint32_t v)
 {
@@ -166,6 +167,59 @@ static void remote_revoke(uint32_t cpu)
 	(void)ulmk_notif_destroy(g_go);
 }
 
+static void timed_waiter(void *arg)
+{
+	uint32_t bits;
+
+	(void)arg;
+	if (ulmk_notif_signal(g_events, 1u) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
+	if (ulmk_notif_wait_timeout(g_go, 1u, &bits, 10u) == ULMK_ETIMEOUT) {
+		if (ulmk_notif_signal(g_events, 2u) != ULMK_OK) {
+			ulmk_thread_exit();
+		}
+	}
+	ulmk_thread_exit();
+}
+
+static void remote_timeout(uint32_t cpu)
+{
+	ulmk_tid_t tid;
+	uint32_t bits;
+	uint32_t round;
+
+	g_events = ulmk_notif_create();
+	g_go = ulmk_notif_create();
+	if (g_events == ULMK_NOTIF_INVALID || g_go == ULMK_NOTIF_INVALID) {
+		fail_cpu("timeout objects", cpu);
+	}
+	for (round = 0u; round < 4u; round++) {
+		tid = spawn_on(cpu, timed_waiter);
+		if (tid == ULMK_TID_INVALID ||
+		    ulmk_notif_wait_timeout(g_events, 1u, &bits, 100u) != ULMK_OK ||
+		    ulmk_sleep_ms(1u) != ULMK_OK) {
+			fail_cpu("timeout entry", cpu);
+		}
+		if (round & 1u) {
+			if (ulmk_thread_suspend(tid) != ULMK_OK ||
+			    ulmk_thread_priority_set(tid, 7u) != ULMK_OK ||
+			    ulmk_thread_priority_get(tid) != 7 ||
+			    ulmk_sleep_ms(12u) != ULMK_OK || ulmk_notif_poll(g_events, 2u) ||
+			    ulmk_thread_resume(tid) != ULMK_OK ||
+			    ulmk_notif_wait_timeout(g_events, 2u, &bits, 100u) != ULMK_OK) {
+				fail_cpu("suspended timeout", cpu);
+			}
+		} else if (ulmk_thread_kill(tid) != ULMK_OK ||
+			   ulmk_notif_wait_timeout(g_events, 2u, &bits, 15u) != ULMK_ETIMEOUT) {
+			fail_cpu("kill before timeout", cpu);
+		}
+	}
+	if (ulmk_notif_destroy(g_go) != ULMK_OK || ulmk_notif_destroy(g_events) != ULMK_OK) {
+		fail_cpu("timeout cleanup", cpu);
+	}
+}
+
 static void remote_kill(uint32_t cpu)
 {
 	ulmk_tid_t tid;
@@ -273,6 +327,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		ulmk_board_hil_mark(0xC300u | cpu);
 		remote_revoke(cpu);
 		remote_kill(cpu);
+		remote_timeout(cpu);
 		board_console_puts("SILICON_SMP_SMOKE: cpu");
 		puts_u32(cpu);
 		board_console_puts(" revoke+kill ok\n");
