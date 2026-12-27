@@ -66,6 +66,7 @@ foreach(_tgt ulmk_lvgl ulmk_lvgl_demos)
 		"${CMAKE_CURRENT_LIST_DIR}"
 		"${CMAKE_CURRENT_LIST_DIR}/src"
 		"${ULMK_CHIP_DIR}"
+		"${CMAKE_BINARY_DIR}/generated"
 	)
 	target_compile_definitions(${_tgt} PUBLIC
 		LV_CONF_INCLUDE_SIMPLE
