@@ -16,6 +16,9 @@
 #include <stddef.h>
 #include <ulmk/microkernel.h>
 #include <ulmk/linker.h>
+#ifdef SILICON_BOOT_RESOURCES
+#include <ulmk/resources.h>
+#endif
 
 void board_services_init(const ulmk_boot_info_t *info);
 void board_console_putc(char c);
@@ -85,6 +88,36 @@ static void check(const char *name, int ok)
 
 #define CHECK(name, cond) check((name), (cond) ? 1 : 0)
 
+#if defined(SILICON_BOOT_RESOURCES) && defined(ULMK_RESOURCE_ID_SHARED_RAM)
+static void check_boot_ram(const ulmk_boot_info_t *info)
+{
+	const ulmk_boot_resource_t *ram;
+	volatile uint32_t *p;
+	size_t last;
+	void *map;
+
+	ram = ulmk_boot_resource(info, ULMK_RESOURCE_ID_SHARED_RAM);
+	if (!ram || ram->kind != ULMK_RESOURCE_RAM ||
+	    ram->base != ULMK_DT_SHARED_RAM_BASE || ram->size != ULMK_DT_SHARED_RAM_SIZE ||
+	    ram->size < 2u * sizeof(*p)) {
+		CHECK("boot_ram", 0);
+		return;
+	}
+	map = ulmk_mem_map((void *)ram->base, ram->size,
+			   ULMK_PERM_READ | ULMK_PERM_WRITE, ULMK_MMAP_SHARED);
+	if ((uintptr_t)map != ram->base) {
+		CHECK("shared_map", 0);
+		return;
+	}
+	p = map;
+	last = ram->size / sizeof(*p) - 1u;
+	p[0] = MAGIC_OWNER;
+	p[last] = MAGIC_PEER;
+	CHECK("shared_bounds", p[0] == MAGIC_OWNER && p[last] == MAGIC_PEER);
+	CHECK("shared_unmap", ulmk_mem_unmap(map, ram->size) == ULMK_OK);
+}
+#endif
+
 static int map_ok(const void *p)
 {
 	uintptr_t u = (uintptr_t)p;
@@ -94,6 +127,31 @@ static int map_ok(const void *p)
 	if (u >= 0x80000000u)
 		return 1;
 	return (intptr_t)u > 0;
+}
+
+/* TC275: the 11th store used a nonexistent DPR16 after ten lazy fills.
+ * Keep console IPC outside the loop: a switch resets the window cursor. */
+static int rotate_windows(void)
+{
+	uint32_t i;
+
+	for (i = 0; i < 24u; i++) {
+		void *map = ulmk_mem_map(NULL, 64u,
+					 ULMK_PERM_READ | ULMK_PERM_WRITE,
+					 ULMK_MMAP_ANON);
+		volatile uint32_t *word = map;
+		int ok;
+
+		if (!map_ok(map)) {
+			return 0;
+		}
+		*word = MAGIC_OWNER + i;
+		ok = *word == MAGIC_OWNER + i;
+		if (ulmk_mem_unmap(map, 64u) != ULMK_OK || !ok) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 static ulmk_tid_t spawn(const char *name, void (*entry)(void *), void *arg,
@@ -245,6 +303,11 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	board_console_puts("SILICON_MEM_GRANT: begin\n");
 	g_pass = 0;
 	g_fail = 0;
+#if defined(SILICON_BOOT_RESOURCES) && defined(ULMK_RESOURCE_ID_SHARED_RAM)
+	check_boot_ram(info);
+#endif
+	progress("rotate");
+	CHECK("rotate_64", rotate_windows());
 	g_shared = NULL;
 	g_peer_read_ok = 0;
 	g_peer_wrote = 0;
