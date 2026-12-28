@@ -19,6 +19,7 @@ static void hello_entry(void *arg)
 
 	ulmk_board_hil_mark(5u);
 	board_console_puts("ulmk: hello from userspace - hello world!\n");
+	board_console_puts("SILICON_BASELINE: PASS\n");
 	ulmk_thread_exit();
 }
 
@@ -28,7 +29,11 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	ulmk_tid_t         tid;
 
 	ulmk_board_hil_mark(1u);
-	board_console_start(info);
+	tid = board_console_start(info);
+	if (tid == ULMK_TID_INVALID || (int32_t)tid == ULMK_EPERM) {
+		ulmk_board_hil_mark(0xDEADu);
+		ulmk_thread_exit();
+	}
 	ulmk_board_hil_mark(2u);
 
 	board_console_puts("SILICON_BASELINE: begin\n");
@@ -44,8 +49,8 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 
 	attr.cpu = 0u;
 	tid = ulmk_thread_create(&attr);
-	(void)tid;
-
-	board_console_puts("SILICON_BASELINE: PASS\n");
+	if (tid == ULMK_TID_INVALID || (int32_t)tid == ULMK_EPERM) {
+		board_console_puts("SILICON_BASELINE: FAIL spawn\n");
+	}
 	ulmk_thread_exit();
 }

@@ -16,6 +16,9 @@
 #include <stddef.h>
 #include <ulmk/microkernel.h>
 #include <ulmk/linker.h>
+#ifdef SILICON_BOOT_RESOURCES
+#include <ulmk/resources.h>
+#endif
 
 void board_services_init(const ulmk_boot_info_t *info);
 void board_console_putc(char c);
@@ -85,6 +88,120 @@ static void check(const char *name, int ok)
 
 #define CHECK(name, cond) check((name), (cond) ? 1 : 0)
 
+#if defined(SILICON_BOOT_RESOURCES) && defined(ULMK_RESOURCE_ID_SHARED_RAM)
+static void check_boot_ram(const ulmk_boot_info_t *info)
+{
+	const ulmk_boot_resource_t *ram;
+	volatile uint32_t *p;
+	size_t last;
+	void *map;
+
+	ram = ulmk_boot_resource(info, ULMK_RESOURCE_ID_SHARED_RAM);
+	if (!ram || ram->kind != ULMK_RESOURCE_RAM ||
+	    ram->base != ULMK_DT_SHARED_RAM_BASE || ram->size != ULMK_DT_SHARED_RAM_SIZE ||
+	    ram->size < 2u * sizeof(*p)) {
+		CHECK("boot_ram", 0);
+		return;
+	}
+	map = ulmk_mem_map((void *)ram->base, ram->size,
+			   ULMK_PERM_READ | ULMK_PERM_WRITE, ULMK_MMAP_SHARED);
+	if ((uintptr_t)map != ram->base) {
+		CHECK("shared_map", 0);
+		return;
+	}
+	p = map;
+	last = ram->size / sizeof(*p) - 1u;
+	p[0] = MAGIC_OWNER;
+	p[last] = MAGIC_PEER;
+	CHECK("shared_bounds", p[0] == MAGIC_OWNER && p[last] == MAGIC_PEER);
+	CHECK("shared_unmap", ulmk_mem_unmap(map, ram->size) == ULMK_OK);
+}
+#endif
+
+#if defined(SILICON_BOOT_RESOURCES) && defined(ULMK_RESOURCE_ID_USER_HEAP)
+#define HEAP_BIT	(UINT64_C(1) << ULMK_RESOURCE_ID_USER_HEAP)
+#define HEAP_RW		(ULMK_PERM_READ | ULMK_PERM_WRITE)
+#define HEAP_DENIED	0x100u
+#define HEAP_OK		0x200u
+#define HEAP_BAD	0x400u
+
+static ULMK_PRIVATE uint32_t g_heap_bits;
+
+static int in_heap(const volatile void *ptr, size_t size)
+{
+	uintptr_t addr = (uintptr_t)ptr;
+
+	return ptr && addr >= ULMK_DT_USER_HEAP_BASE &&
+	       size <= ULMK_DT_USER_HEAP_SIZE &&
+	       addr - ULMK_DT_USER_HEAP_BASE <= ULMK_DT_USER_HEAP_SIZE - size;
+}
+
+static void heap_probe(void *arg)
+{
+	volatile uint32_t *p;
+	volatile uint32_t *q;
+	uint32_t result = HEAP_BAD;
+
+	(void)arg;
+	p = ulmk_malloc(64u);
+	q = ulmk_mem_map(NULL, 64u, HEAP_RW, ULMK_MMAP_ANON);
+	if (!p && !q) {
+		result = HEAP_DENIED;
+	} else if (in_heap(p, 64u) && in_heap(q, 64u)) {
+		*p = MAGIC_OWNER;
+		*q = MAGIC_PEER;
+		if (*p == MAGIC_OWNER && *q == MAGIC_PEER) {
+			result = HEAP_OK;
+		}
+	}
+	if (p && ulmk_free((void *)p) != ULMK_OK) {
+		result = HEAP_BAD;
+	}
+	if (q && ulmk_mem_unmap((void *)q, 64u) != ULMK_OK) {
+		result = HEAP_BAD;
+	}
+	if (ulmk_notif_signal(g_done, result) != ULMK_OK) {
+		g_fail++;
+	}
+	ulmk_thread_exit();
+}
+
+static int heap_user(uint32_t caps, uint64_t mask, uint32_t expected)
+{
+	ulmk_thread_attr_t attr = {
+		.name = "heap", .entry = heap_probe, .priority = 10u,
+		.stack_size = 1024u, .privilege = ULMK_PRIV_USER,
+		.caps = caps, .resource_mask = mask,
+	};
+	ulmk_tid_t tid;
+
+	tid = ulmk_thread_create(&attr);
+	return tid != ULMK_TID_INVALID && (intptr_t)tid != ULMK_EPERM &&
+	       ulmk_notif_wait_timeout(g_done, HEAP_DENIED | HEAP_OK | HEAP_BAD,
+				       &g_heap_bits, 100u) == ULMK_OK &&
+	       g_heap_bits == expected;
+}
+
+static void check_boot_heap(const ulmk_boot_info_t *info)
+{
+	const ulmk_boot_resource_t *heap;
+
+	heap = ulmk_boot_resource(info, ULMK_RESOURCE_ID_USER_HEAP);
+	CHECK("boot_heap", heap && heap->base == ULMK_DT_USER_HEAP_BASE &&
+	      heap->size == ULMK_DT_USER_HEAP_SIZE);
+	CHECK("heap_resource_denied",
+	      ulmk_mem_map_resource(ULMK_RESOURCE_ID_USER_HEAP, HEAP_RW) == NULL);
+	CHECK("heap_shared_denied",
+	      ulmk_mem_map((void *)ULMK_DT_USER_HEAP_BASE, ULMK_DT_USER_HEAP_SIZE,
+			   HEAP_RW, ULMK_MMAP_SHARED) == NULL);
+	CHECK("heap_zero", ulmk_malloc(0u) == NULL);
+	CHECK("heap_overflow", ulmk_malloc(SIZE_MAX) == NULL);
+	CHECK("heap_flag_only", heap_user(ULMK_CAP_HEAP, 0u, HEAP_DENIED));
+	CHECK("heap_id_only", heap_user(ULMK_CAP_MAP_SHARED, HEAP_BIT, HEAP_DENIED));
+	CHECK("heap_user", heap_user(ULMK_CAP_HEAP, HEAP_BIT, HEAP_OK));
+}
+#endif
+
 static int map_ok(const void *p)
 {
 	uintptr_t u = (uintptr_t)p;
@@ -94,6 +211,31 @@ static int map_ok(const void *p)
 	if (u >= 0x80000000u)
 		return 1;
 	return (intptr_t)u > 0;
+}
+
+/* TC275: the 11th store used a nonexistent DPR16 after ten lazy fills.
+ * Keep console IPC outside the loop: a switch resets the window cursor. */
+static int rotate_windows(void)
+{
+	uint32_t i;
+
+	for (i = 0; i < 24u; i++) {
+		void *map = ulmk_mem_map(NULL, 64u,
+					 ULMK_PERM_READ | ULMK_PERM_WRITE,
+					 ULMK_MMAP_ANON);
+		volatile uint32_t *word = map;
+		int ok;
+
+		if (!map_ok(map)) {
+			return 0;
+		}
+		*word = MAGIC_OWNER + i;
+		ok = *word == MAGIC_OWNER + i;
+		if (ulmk_mem_unmap(map, 64u) != ULMK_OK || !ok) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 static ulmk_tid_t spawn(const char *name, void (*entry)(void *), void *arg,
@@ -245,6 +387,11 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	board_console_puts("SILICON_MEM_GRANT: begin\n");
 	g_pass = 0;
 	g_fail = 0;
+#if defined(SILICON_BOOT_RESOURCES) && defined(ULMK_RESOURCE_ID_SHARED_RAM)
+	check_boot_ram(info);
+#endif
+	progress("rotate");
+	CHECK("rotate_64", rotate_windows());
 	g_shared = NULL;
 	g_peer_read_ok = 0;
 	g_peer_wrote = 0;
@@ -256,6 +403,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	g_rev = ulmk_notif_create();
 	CHECK("notif", g_done != ULMK_NOTIF_INVALID &&
 	      g_rev != ULMK_NOTIF_INVALID);
+#if defined(SILICON_BOOT_RESOURCES) && defined(ULMK_RESOURCE_ID_USER_HEAP)
+	check_boot_heap(info);
+#endif
 
 	progress("map");
 	page = (uint32_t *)ulmk_mem_map(NULL, 256u,
