@@ -83,7 +83,7 @@ static inline int ulmk_disp_on(ulmk_dev_t *dev, int on)
 
 /*
  * Present @fb with optional dirty rects via ulmk_write.
- * Small n_rects fit inline; larger payloads use the grant path.
+ * If the list cannot fit inline, send only the full-frame header.
  */
 static inline int ulmk_disp_write_present(ulmk_dev_t *dev, const void *fb,
 					  const struct ulmk_disp_rect *rects,

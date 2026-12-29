@@ -7,6 +7,22 @@ blocked client wake up? How long does it wait? A **gate** is one program
 run in one configuration with a specific acceptance condition. A pass
 applies to that combination, not every build of the kernel.
 
+## Check the adapters without a board
+
+From `ulmk_apps/`, with `ulmk/` alongside it, the dev image available and
+the LVGL submodule initialized, run:
+
+```bash
+docker run --rm -v "$PWD:/workspace/ulmk_apps:ro" \
+  -v "$PWD/../ulmk:/workspace/ulmk:ro" -w /workspace/ulmk_apps/tests \
+  ulipe-microkernel:dev make gen_config run
+```
+
+[FreeRTOS](../../../tests/queue.c) scripts notification wakeups and timeout
+results. [LVGL](../../../tests/dirty.c) checks the display payload at
+`ulmk_write`, including full-frame fallback and blanking. Both run in
+`/tmp` in the container. They do not measure scheduling or test a panel.
+
 ## Find a case
 
 The [collection](../../../silicon/CMakeLists.txt) registers each child under

@@ -8,6 +8,23 @@ Um cliente bloqueado volta a executar? Quanto tempo ele espera? Um **gate**
 específico. A aprovação vale para essa combinação, não para toda compilação
 do kernel.
 
+## Verifique os adaptadores sem uma placa
+
+Em `ulmk_apps/`, com `ulmk/` ao lado, a imagem de desenvolvimento disponível
+e o submódulo LVGL inicializado, execute:
+
+```bash
+docker run --rm -v "$PWD:/workspace/ulmk_apps:ro" \
+  -v "$PWD/../ulmk:/workspace/ulmk:ro" -w /workspace/ulmk_apps/tests \
+  ulipe-microkernel:dev make gen_config run
+```
+
+O teste do [FreeRTOS](../../../tests/queue.c) simula notificações e prazos
+esgotados. O do [LVGL](../../../tests/dirty.c) confere a mensagem de vídeo
+em `ulmk_write`, inclusive o pedido de quadro inteiro e a limpeza da tela.
+Ambos rodam em `/tmp` no container. Não medem o escalonamento nem testam
+um painel físico.
+
 ## Encontre o caso
 
 A [coleção](../../../silicon/CMakeLists.txt) registra cada subdiretório pelo

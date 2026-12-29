@@ -8,12 +8,27 @@
 #include "board_devices.h"
 #include "board_timer.h"
 
+#define TOUCH_SAMPLE_US	20000u
+
+static void report_touch_changes(ulmk_dev_t *indev)
+{
+	struct ulmk_input_event ev;
+	int n;
+	int last_state = -1;
+
+	for (;;) {
+		n = ulmk_input_read(indev, &ev);
+		if (n == (int)sizeof(ev) && ev.state != last_state) {
+			last_state = ev.state;
+			board_console_puts(ev.state ? "press\r\n" : "release\r\n");
+		}
+		board_timer_sleep_us(TOUCH_SAMPLE_US);
+	}
+}
+
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
 	ulmk_dev_t indev;
-	struct ulmk_input_event ev;
-	int n;
-	int last = -1;
 
 	board_services_init(info);
 	board_console_puts("display_touch (ulmk_apps)\r\n");
@@ -27,13 +42,5 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		ulmk_thread_exit();
 	}
 	board_console_puts("display_touch: ready\r\n");
-
-	for (;;) {
-		n = ulmk_read(&indev, &ev, sizeof(ev));
-		if (n == (int)sizeof(ev) && (int)ev.state != last) {
-			last = (int)ev.state;
-			board_console_puts(ev.state ? "press\r\n" : "release\r\n");
-		}
-		board_timer_sleep_us(20000u);
-	}
+	report_touch_changes(&indev);
 }
