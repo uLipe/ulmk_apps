@@ -90,19 +90,10 @@ static void echo_server(void *arg)
 		if (ulmk_ep_recv(g_echo_ep, &msg, &sender) != ULMK_OK)
 			continue;
 
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)(int32_t)ULMK_EINVAL;
-		reply.words[1] = 0u;
-		reply.words[2] = 0u;
-		reply.words[3] = 0u;
-		reply.words[4] = 0u;
-		reply.words[5] = 0u;
+		reply = (ulmk_msg_t){ .words = { (uint32_t)ULMK_EINVAL } };
 
 		switch (msg.label & ~ULMK_DEV_REQ_F_INLINE) {
 		case ULMK_DEV_REQ_OPEN:
-			g_echo_len = 0u;
-			reply.words[0] = (uint32_t)ULMK_OK;
-			break;
 		case ULMK_DEV_REQ_CLOSE:
 			g_echo_len = 0u;
 			reply.words[0] = (uint32_t)ULMK_OK;
@@ -195,13 +186,7 @@ static void disp_server(void *arg)
 		if (ulmk_ep_recv(g_disp_ep, &msg, &sender) != ULMK_OK)
 			continue;
 
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)(int32_t)ULMK_EINVAL;
-		reply.words[1] = 0u;
-		reply.words[2] = 0u;
-		reply.words[3] = 0u;
-		reply.words[4] = 0u;
-		reply.words[5] = 0u;
+		reply = (ulmk_msg_t){ .words = { (uint32_t)ULMK_EINVAL } };
 
 		switch (msg.label & ~ULMK_DEV_REQ_F_INLINE) {
 		case ULMK_DEV_REQ_OPEN:
@@ -286,13 +271,7 @@ static void input_server(void *arg)
 		if (ulmk_ep_recv(g_input_ep, &msg, &sender) != ULMK_OK)
 			continue;
 
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)(int32_t)ULMK_EINVAL;
-		reply.words[1] = 0u;
-		reply.words[2] = 0u;
-		reply.words[3] = 0u;
-		reply.words[4] = 0u;
-		reply.words[5] = 0u;
+		reply = (ulmk_msg_t){ .words = { (uint32_t)ULMK_EINVAL } };
 
 		switch (msg.label & ~ULMK_DEV_REQ_F_INLINE) {
 		case ULMK_DEV_REQ_OPEN:
@@ -326,58 +305,22 @@ static void input_server(void *arg)
 	}
 }
 
-static int start_echo(void)
+static int start_server(const char *name, void (*entry)(void *),
+			ulmk_ep_t *ep, ulmk_tid_t *tid)
 {
 	ulmk_thread_attr_t attr = { 0 };
 
-	g_echo_ep = ulmk_ep_create();
-	if (g_echo_ep == ULMK_EP_INVALID)
+	*ep = ulmk_ep_create();
+	if (*ep == ULMK_EP_INVALID) {
 		return ULMK_ENOMEM;
-	attr.name = "echo0";
-	attr.entry = echo_server;
+	}
+	attr.name = name;
+	attr.entry = entry;
 	attr.priority = 2u;
 	attr.stack_size = 2048u;
 	attr.privilege = ULMK_PRIV_DRIVER;
-	g_echo_tid = ulmk_thread_create(&attr);
-	if (g_echo_tid == ULMK_TID_INVALID)
-		return ULMK_ENOMEM;
-	return ULMK_OK;
-}
-
-static int start_disp(void)
-{
-	ulmk_thread_attr_t attr = { 0 };
-
-	g_disp_ep = ulmk_ep_create();
-	if (g_disp_ep == ULMK_EP_INVALID)
-		return ULMK_ENOMEM;
-	attr.name = "disp0";
-	attr.entry = disp_server;
-	attr.priority = 2u;
-	attr.stack_size = 2048u;
-	attr.privilege = ULMK_PRIV_DRIVER;
-	g_disp_tid = ulmk_thread_create(&attr);
-	if (g_disp_tid == ULMK_TID_INVALID)
-		return ULMK_ENOMEM;
-	return ULMK_OK;
-}
-
-static int start_input(void)
-{
-	ulmk_thread_attr_t attr = { 0 };
-
-	g_input_ep = ulmk_ep_create();
-	if (g_input_ep == ULMK_EP_INVALID)
-		return ULMK_ENOMEM;
-	attr.name = "input0";
-	attr.entry = input_server;
-	attr.priority = 2u;
-	attr.stack_size = 2048u;
-	attr.privilege = ULMK_PRIV_DRIVER;
-	g_input_tid = ulmk_thread_create(&attr);
-	if (g_input_tid == ULMK_TID_INVALID)
-		return ULMK_ENOMEM;
-	return ULMK_OK;
+	*tid = ulmk_thread_create(&attr);
+	return *tid == ULMK_TID_INVALID ? ULMK_ENOMEM : ULMK_OK;
 }
 
 static int map_ok(const void *p)
@@ -391,47 +334,27 @@ static int map_ok(const void *p)
 	return (intptr_t)u > 0;
 }
 
-void ulmk_root_thread(const ulmk_boot_info_t *info)
+static void test_echo(void)
 {
 	ulmk_dev_t dev;
 	uint8_t small[8];
 	uint8_t out[48];
 	uint32_t info_w[4];
 	uint32_t ioctl_args[2];
-	uint32_t w;
-	uint32_t h;
-	uint32_t bpp;
-	uint32_t stride;
-	uint32_t n_fb;
-	void *fb0;
-	void *fb1;
-	struct ulmk_disp_rect rect;
-	struct ulmk_input_event ev;
 	uint8_t *mapped;
 	int n;
 	int i;
 
-	board_services_init(info);
-	board_console_puts("silicon_device_manager: start\n");
-	g_pass = 0;
-	g_fail = 0;
-	g_echo_ep = ULMK_EP_INVALID;
-	g_echo_tid = ULMK_TID_INVALID;
-	g_disp_ep = ULMK_EP_INVALID;
-	g_disp_tid = ULMK_TID_INVALID;
-	g_input_ep = ULMK_EP_INVALID;
-	g_input_tid = ULMK_TID_INVALID;
-	g_disp_on = 0;
-
-	CHECK("mgr_init", ulmk_dev_manager_init() == ULMK_OK);
-	CHECK("echo_start", start_echo() == ULMK_OK);
+	CHECK("echo_start", start_server("echo0", echo_server, &g_echo_ep,
+					 &g_echo_tid) == ULMK_OK);
 	CHECK("register",
 	      ulmk_dev_register(ECHO_PATH, g_echo_ep, g_echo_tid,
 				ULMK_DEV_CLASS_ECHO, 0u) == ULMK_OK);
 	CHECK("open", ulmk_open(ECHO_PATH, &dev) == ULMK_OK);
 
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < 8; i++) {
 		small[i] = (uint8_t)(0x10u + i);
+	}
 	CHECK("write_inline", ulmk_write(&dev, small, 8u) == ULMK_OK);
 	memset(out, 0, sizeof(out));
 	n = ulmk_read(&dev, out, 8u);
@@ -442,8 +365,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 					 ULMK_MMAP_ANON);
 	CHECK("map_big", map_ok(mapped));
 	if (map_ok(mapped)) {
-		for (i = 0; i < 48; i++)
+		for (i = 0; i < 48; i++) {
 			mapped[i] = (uint8_t)i;
+		}
 		CHECK("write_grant", ulmk_write(&dev, mapped, 48u) == ULMK_OK);
 		memset(out, 0, sizeof(out));
 		n = ulmk_read(&dev, out, 48u);
@@ -461,25 +385,31 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	      ioctl_args[1] == 0xA5A5u);
 	CHECK("close", ulmk_close(&dev) == ULMK_OK);
 	CHECK("unregister", ulmk_dev_unregister(ECHO_PATH) == ULMK_OK);
+}
 
-	/* --- display class --- */
-	CHECK("disp_start", start_disp() == ULMK_OK);
+static void test_display(void)
+{
+	ulmk_dev_t dev;
+	struct ulmk_disp_rect rect;
+	uint32_t w = 0u;
+	uint32_t h = 0u;
+	uint32_t bpp = 0u;
+	uint32_t stride = 0u;
+	uint32_t n_fb = 0u;
+	void *fb0 = NULL;
+	void *fb1 = NULL;
+
+	CHECK("disp_start", start_server("disp0", disp_server, &g_disp_ep,
+					 &g_disp_tid) == ULMK_OK);
 	CHECK("disp_register",
 	      ulmk_dev_register(DISP_PATH, g_disp_ep, g_disp_tid,
 				ULMK_DEV_CLASS_DISPLAY, 0u) == ULMK_OK);
 	CHECK("disp_open", ulmk_open(DISP_PATH, &dev) == ULMK_OK);
-	w = 0u;
-	h = 0u;
-	bpp = 0u;
-	stride = 0u;
-	n_fb = 0u;
 	CHECK("disp_info",
 	      ulmk_disp_info(&dev, &w, &h, &bpp, &stride, &n_fb) == ULMK_OK);
 	CHECK("disp_geom",
 	      w == DISP_W && h == DISP_H && bpp == DISP_BPP &&
 	      stride == DISP_STRIDE && n_fb == DISP_N_FB);
-	fb0 = NULL;
-	fb1 = NULL;
 	CHECK("disp_get_fb0", ulmk_disp_get_fb(&dev, 0u, &fb0) == ULMK_OK);
 	CHECK("disp_fb0", fb0 == (void *)g_disp_fb[0]);
 	CHECK("disp_get_fb1", ulmk_disp_get_fb(&dev, 1u, &fb1) == ULMK_OK);
@@ -493,9 +423,16 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	      ulmk_disp_write_present(&dev, fb0, &rect, 1u) == ULMK_OK);
 	CHECK("disp_close", ulmk_close(&dev) == ULMK_OK);
 	CHECK("disp_unregister", ulmk_dev_unregister(DISP_PATH) == ULMK_OK);
+}
 
-	/* --- input class --- */
-	CHECK("input_start", start_input() == ULMK_OK);
+static void test_input(void)
+{
+	ulmk_dev_t dev;
+	struct ulmk_input_event ev;
+	int n;
+
+	CHECK("input_start", start_server("input0", input_server, &g_input_ep,
+					  &g_input_tid) == ULMK_OK);
 	CHECK("input_register",
 	      ulmk_dev_register(INPUT_PATH, g_input_ep, g_input_tid,
 				ULMK_DEV_CLASS_INPUT, 0u) == ULMK_OK);
@@ -508,6 +445,26 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	CHECK("input_close", ulmk_close(&dev) == ULMK_OK);
 	CHECK("input_unregister",
 	      ulmk_dev_unregister(INPUT_PATH) == ULMK_OK);
+}
+
+void ulmk_root_thread(const ulmk_boot_info_t *info)
+{
+	board_services_init(info);
+	board_console_puts("silicon_device_manager: start\n");
+	g_pass = 0;
+	g_fail = 0;
+	g_echo_ep = ULMK_EP_INVALID;
+	g_echo_tid = ULMK_TID_INVALID;
+	g_disp_ep = ULMK_EP_INVALID;
+	g_disp_tid = ULMK_TID_INVALID;
+	g_input_ep = ULMK_EP_INVALID;
+	g_input_tid = ULMK_TID_INVALID;
+	g_disp_on = 0;
+
+	CHECK("mgr_init", ulmk_dev_manager_init() == ULMK_OK);
+	test_echo();
+	test_display();
+	test_input();
 
 	board_console_puts("silicon_device_manager: pass=");
 	put_u32((uint32_t)g_pass);
