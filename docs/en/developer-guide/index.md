@@ -15,8 +15,9 @@ The [public initializer](../../../ping_pong/include/ping_pong.h) creates
 smaller numbers have higher priority. What keeps them in step is the
 request and reply, not their priorities.
 
-`ULMK_PRIVATE` places `g_ep` and the one-time guard `done` in the component's
-memory domain. Private to the component does not mean private to a thread.
+`ULMK_PRIVATE` places `g_ep` and the initialization guard in the component's
+memory domain. The guard records an attempt, not a successful start.
+Private to the component does not mean private to a thread.
 Both workers need the endpoint handle. Each can keep its own message on
 its stack. Passing a handle also does not replace an access grant when one
 is required; see how the [multi-CPU servers](../../../silicon/silicon_smp_ipc/src/root_thread.c)

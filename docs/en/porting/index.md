@@ -60,8 +60,9 @@ headers; keep register access and kit-specific demos in `ulmk_boards`.
    it never runs the hardware driver on its own stack.
 
 The [DM check](../../../silicon/silicon_device_manager/src/root_thread.c)
-builds its own echo, display and input servers. Read `start_echo` and the
-root together. The 8-byte echo fits inside the message. The 48-byte case
+builds its own echo, display and input servers. Follow `test_echo` from
+`start_server` through registration, open and close. The 8-byte echo fits
+inside the message. The 48-byte case
 exercises a larger transfer, where a **grant** lets a peer access memory.
 Keep that memory valid while it is in use. A grant can be revoked. A copied
 address by itself gives no permission. This check validates message formats,
@@ -83,8 +84,10 @@ not a physical panel.
 The [LVGL display port](../../../lvgl_benchmark/src/port_disp.c) uses two
 RGB565 buffers in DIRECT mode. Budget `2 × stride × height` bytes for the
 images, plus a separate [LVGL heap](../../../lvgl_benchmark/lv_conf.h).
-Expose both regions to the rendering thread. The last flush collects
-changed rectangles from this frame and the last. The display helper sends
+Expose both regions to the rendering thread. The port converts LVGL's
+inclusive coordinates to widths and heights. Only the last flush presents
+the frame. It includes the previous frame's changes because DIRECT copies
+them into the other buffer. Blanking clears this history. The display helper sends
 an 8-byte header containing a 32-bit buffer address and a rectangle count.
 If the list will not fit inline, it sends a full-frame request with count
 zero. The adapter handles cache maintenance and presentation.

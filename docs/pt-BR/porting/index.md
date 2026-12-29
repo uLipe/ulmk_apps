@@ -63,8 +63,9 @@ específicas do kit em `ulmk_boards`.
    O cliente envia mensagens; o driver não roda na pilha do cliente.
 
 O [caso do DM](../../../silicon/silicon_device_manager/src/root_thread.c)
-cria seus próprios servidores de eco, vídeo e entrada. Leia `start_echo`
-junto com a root. O eco de 8 bytes cabe na mensagem. O de 48 bytes exercita
+cria seus próprios servidores de eco, vídeo e entrada. Acompanhe `test_echo`
+desde `start_server` até o registro, a abertura e o fechamento do dispositivo.
+O eco de 8 bytes cabe na mensagem. O de 48 bytes exercita
 uma transferência maior, em que uma concessão de acesso (*grant*) permite
 que a outra thread use a memória. Mantenha a região válida enquanto estiver
 em uso. A concessão pode ser revogada. Copiar um endereço, por si só, não
@@ -86,8 +87,10 @@ concede acesso. Esse caso verifica o formato das mensagens, não um painel físi
 A [integração de vídeo do LVGL](../../../lvgl_benchmark/src/port_disp.c)
 usa dois buffers RGB565 no modo DIRECT. Reserve `2 × stride × altura`
 bytes para as imagens e uma área separada para o [heap do LVGL](../../../lvgl_benchmark/lv_conf.h).
-A thread de renderização precisa de acesso às duas regiões. No último envio
-do quadro, o código reúne os retângulos alterados no quadro atual e no anterior.
+A thread de renderização precisa de acesso às duas regiões. A integração
+converte as coordenadas inclusivas do LVGL em largura e altura. Só o último
+envio apresenta o quadro. Ele inclui as alterações do quadro anterior porque
+o modo DIRECT as copia para o outro buffer. Apagar a tela limpa esse histórico.
 A função de apresentação envia um cabeçalho de 8 bytes com o endereço de
 32 bits do buffer e a contagem de retângulos. Se a lista não couber na
 mensagem, a função pede a exibição do quadro inteiro com contagem zero.

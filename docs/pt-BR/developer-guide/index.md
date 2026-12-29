@@ -15,8 +15,9 @@ Ambos usam `ULMK_PRIV_USER` e pilhas de 1.024 bytes. Pong tem prioridade 8
 e Ping, 11. Quanto menor o número, maior a prioridade. O que mantém os dois
 em sincronia é a troca de pedidos e respostas, não a prioridade.
 
-`ULMK_PRIVATE` coloca `g_ep` e a variável `done`, que evita uma segunda
-inicialização, no domínio de memória do componente. Privado do componente
+`ULMK_PRIVATE` coloca `g_ep` e a variável que evita uma segunda inicialização
+no domínio de memória do componente. Essa variável registra a tentativa,
+não o sucesso da inicialização. Privado do componente
 não significa exclusivo de uma thread. As duas precisam do identificador
 do endpoint, mas cada uma pode guardar sua mensagem na própria pilha.
 Passar um identificador também não substitui uma autorização quando ela é
