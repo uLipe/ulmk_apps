@@ -21,13 +21,7 @@ uint32_t board_timer_now_ticks(void);
 uint32_t board_timer_ticks_to_ns(uint32_t dt);
 void ulmk_board_hil_mark(uint32_t n);
 
-extern uint8_t _ulmk_kernel_text_start[];
-extern uint8_t _ulmk_kernel_text_end[];
 extern uint8_t _ulmk_user_ram_start[];
-extern uint8_t _ulmk_user_pool_start[];
-extern uint8_t _ulmk_user_pool_end[];
-extern uint8_t _ulmk_csa_pool_start[];
-extern uint8_t _ulmk_csa_pool_end[];
 
 #ifndef ULMK_BOARD_FCPU_HZ
 #define ULMK_BOARD_FCPU_HZ	200000000u
@@ -48,6 +42,9 @@ extern uint8_t _ulmk_csa_pool_end[];
 #define STRESS_CTX_ROUNDS		50u
 #define STRESS_SYSCALL_ITERS		100u
 #define STRESS_IPC_WINDOW_MS		50u
+#define STRESS_IPC_MAX_CALLS		1000000u
+#define STRESS_IPC_REQUEST		0x100u
+#define STRESS_IPC_STOP			0xDEADu
 #define STRESS_HEAP_CHUNK		256u
 
 static ULMK_PRIVATE int g_fail;
@@ -272,7 +269,7 @@ static void ipc_server(void *arg)
 	for (;;) {
 		if (ulmk_ep_recv(ep, &m, &snd) != ULMK_OK)
 			break;
-		if (m.label == 0xDEADu) {
+		if (m.label == STRESS_IPC_STOP) {
 			ulmk_ep_reply(snd, &m);
 			break;
 		}
@@ -283,20 +280,59 @@ static void ipc_server(void *arg)
 	ulmk_thread_exit();
 }
 
+static void run_ipc_client(void)
+{
+	ulmk_msg_t msg;
+	uint32_t t0;
+	uint32_t t1;
+	uint32_t window_ticks;
+	uint32_t calls;
+	int rc;
+
+	window_ticks = us_to_ticks_local(STRESS_IPC_WINDOW_MS * 1000u);
+	calls = 0u;
+	t0 = board_timer_now_ticks();
+	for (;;) {
+		t1 = board_timer_now_ticks();
+		if ((t1 - t0) >= window_ticks || calls >= STRESS_IPC_MAX_CALLS) {
+			break;
+		}
+		msg.label = STRESS_IPC_REQUEST;
+		rc = ulmk_ep_call(g_ipc_ep, &msg);
+		if (rc != ULMK_OK || msg.label != STRESS_IPC_REQUEST + 1u) {
+			g_fail++;
+			break;
+		}
+		calls++;
+	}
+	g_ipc_calls = calls;
+	if (STRESS_IPC_WINDOW_MS > 0u) {
+		g_ipc_per_s = (calls * 1000u) / STRESS_IPC_WINDOW_MS;
+	}
+	if (calls > 0u) {
+		g_ipc_ns_per_call = board_timer_ticks_to_ns(t1 - t0) / calls;
+	}
+
+	msg.label = STRESS_IPC_STOP;
+	(void)ulmk_ep_call(g_ipc_ep, &msg);
+}
+
+static void wait_for_peer(const volatile int *flag)
+{
+	uint32_t waits;
+
+	for (waits = 0u; !*flag && waits < 50u; waits++) {
+		board_timer_sleep_us(100u);
+	}
+}
+
 static void bench_ipc(void)
 {
-	ulmk_msg_t m;
 	ulmk_tid_t srv;
-	uint32_t   t0;
-	uint32_t   t1;
-	uint32_t   window;
-	uint32_t   calls;
-	int        rc;
-	uint32_t   waits;
 
-	g_ipc_ep     = ulmk_ep_create();
+	g_ipc_ep = ulmk_ep_create();
 	g_peer_ready = 0;
-	g_peer_done  = 0;
+	g_peer_done = 0;
 	/* Same prio as root so yield can schedule the server. */
 	srv = spawn("ipc_s", ipc_server, NULL, 0u, 1024u, 0u);
 	if (srv == ULMK_TID_INVALID || g_ipc_ep == ULMK_EP_INVALID) {
@@ -305,47 +341,12 @@ static void bench_ipc(void)
 	}
 	ulmk_ep_grant(g_ipc_ep, srv);
 
-	waits = 0u;
-	while (!g_peer_ready && waits < 50u) {
-		board_timer_sleep_us(100u);
-		waits++;
-	}
+	wait_for_peer(&g_peer_ready);
 	if (!g_peer_ready) {
 		g_fail++;
-		ulmk_thread_kill(srv);
-		ulmk_ep_destroy(g_ipc_ep);
-		return;
-	}
-
-	window = us_to_ticks_local(STRESS_IPC_WINDOW_MS * 1000u);
-	calls  = 0u;
-	t0     = board_timer_now_ticks();
-	for (;;) {
-		t1 = board_timer_now_ticks();
-		if ((t1 - t0) >= window)
-			break;
-		if (calls >= 1000000u)
-			break;
-		m.label = 0x100u;
-		rc = ulmk_ep_call(g_ipc_ep, &m);
-		if (rc != ULMK_OK || m.label != 0x101u) {
-			g_fail++;
-			break;
-		}
-		calls++;
-	}
-	g_ipc_calls = calls;
-	if (STRESS_IPC_WINDOW_MS > 0u)
-		g_ipc_per_s = (calls * 1000u) / STRESS_IPC_WINDOW_MS;
-	if (calls > 0u)
-		g_ipc_ns_per_call = board_timer_ticks_to_ns(t1 - t0) / calls;
-
-	m.label = 0xDEADu;
-	(void)ulmk_ep_call(g_ipc_ep, &m);
-	waits = 0u;
-	while (!g_peer_done && waits < 50u) {
-		board_timer_sleep_us(100u);
-		waits++;
+	} else {
+		run_ipc_client();
+		wait_for_peer(&g_peer_done);
 	}
 	ulmk_thread_kill(srv);
 	ulmk_ep_destroy(g_ipc_ep);
@@ -487,9 +488,25 @@ static uint32_t ptr_diff(const uint8_t *a, const uint8_t *b)
 	return 0u;
 }
 
-static void print_report(void)
+static void report_context_pool(void)
 {
-	board_console_puts("SILICON_STRESS: REPORT\n");
+#if defined(__TRICORE__) || defined(__tricore__)
+	/* Linker bounds only: boot_info lives in kernel RAM. */
+	extern uint8_t _ulmk_csa_pool_start[];
+	extern uint8_t _ulmk_csa_pool_end[];
+
+	put_kv_u32("csa_pool_bytes",
+		   ptr_diff(_ulmk_csa_pool_start, _ulmk_csa_pool_end));
+#endif
+}
+
+static void report_platform(void)
+{
+	extern uint8_t _ulmk_kernel_text_start[];
+	extern uint8_t _ulmk_kernel_text_end[];
+	extern uint8_t _ulmk_user_pool_start[];
+	extern uint8_t _ulmk_user_pool_end[];
+
 #if defined(ULMK_BOARD_HIL_TIMER_BASE) || defined(ULMK_ARCH_ARMV8M)
 	board_console_puts("arch=arm\n");
 #elif defined(__riscv)
@@ -512,11 +529,13 @@ static void print_report(void)
 		   ptr_diff(_ulmk_user_ram_start, _ulmk_user_pool_end));
 	put_kv_u32("heap_pool_bytes",
 		   ptr_diff(_ulmk_user_pool_start, _ulmk_user_pool_end));
-#if defined(__TRICORE__) || defined(__tricore__)
-	/* Linker symbols only — boot_info lives in kernel RAM (not readable). */
-	put_kv_u32("csa_pool_bytes",
-		   ptr_diff(_ulmk_csa_pool_start, _ulmk_csa_pool_end));
-#endif
+	report_context_pool();
+}
+
+static void print_report(void)
+{
+	board_console_puts("SILICON_STRESS: REPORT\n");
+	report_platform();
 
 	put_kv_u32("timer_sleep_ok", (uint32_t)g_timer_ok);
 	put_kv_u32("ctx_switch_ns_min", g_ctx_min_ns);
