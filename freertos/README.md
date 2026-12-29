@@ -40,6 +40,14 @@ also matter. There is no architecture port, `taskENTER_CRITICAL` or
 `FromISR` family. Do not rely on queue and semaphore waiters being safe
 under concurrent multiple producers on SMP.
 
+For queues and semaphores, a wakeup means **check again**. Zero ticks
+never blocks; `portMAX_DELAY` waits without a timeout. A finite wait
+converts ticks to milliseconds on each retry. At 100 Hz, three ticks
+request 30 ms. If a wakeup leaves the queue empty, the next wait requests
+another 30 ms. This is not an end-to-end deadline. The
+[mock tests](../tests/queue.c) exercise that distinction and the separate
+task notification bit.
+
 ## Trace a binary semaphore
 
 From `ulmk/` on the host with the sibling board repository, build the

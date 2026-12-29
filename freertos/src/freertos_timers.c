@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-#include "freertos_priv.h"
-
 #include <string.h>
+#include "freertos_priv.h"
 
 static ULMK_PRIVATE struct tmrTimerControl g_timers[configULMK_MAX_TIMERS];
 
@@ -10,20 +9,24 @@ void fr_timers_on_tick(TickType_t now)
 	unsigned i;
 
 	for (i = 0; i < configULMK_MAX_TIMERS; i++) {
-		struct tmrTimerControl *t = &g_timers[i];
+		struct tmrTimerControl *timer = &g_timers[i];
 
-		if (!t->used || !t->active)
+		if (!timer->used || !timer->active) {
 			continue;
-		if ((int32_t)(now - t->expiry) < 0)
+		}
+		/* Compare the signed delta across a tick counter wrap. */
+		if ((int32_t)(now - timer->expiry) < 0) {
 			continue;
+		}
 
-		if (t->callback)
-			t->callback(t);
+		if (timer->callback) {
+			timer->callback(timer);
+		}
 
-		if (t->auto_reload) {
-			t->expiry = now + t->period;
+		if (timer->auto_reload) {
+			timer->expiry = now + timer->period;
 		} else {
-			t->active = 0;
+			timer->active = 0;
 		}
 	}
 }

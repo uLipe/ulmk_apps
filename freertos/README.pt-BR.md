@@ -44,6 +44,14 @@ porte de arquitetura, `taskENTER_CRITICAL` ou funções `FromISR`. Em SMP,
 não conte com a segurança das esperas em filas e semáforos quando vários
 produtores atuam ao mesmo tempo.
 
+Para filas e semáforos, acordar significa **verificar de novo**. Com zero
+ticks, a chamada não bloqueia; com `portMAX_DELAY`, espera sem prazo. Uma
+espera finita converte ticks em milissegundos a cada tentativa. A 100 Hz,
+três ticks pedem 30 ms. Se a fila continuar vazia ao acordar, a próxima
+espera pede outros 30 ms. Esse limite não vale para a operação inteira. Os
+[testes com mocks](../tests/queue.c) verificam essa diferença e o bit
+separado das notificações de tarefa.
+
 ## Acompanhe um semáforo binário
 
 No host, a partir de `ulmk/` e com o repositório de placas ao lado, compile

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-#include "freertos_priv.h"
-
 #include <string.h>
+#include "freertos_priv.h"
 
 static ULMK_PRIVATE struct tskTaskControlBlock g_tasks[configULMK_MAX_TASKS];
 
@@ -133,11 +132,8 @@ void vTaskDelay(const TickType_t xTicksToDelay)
 {
 	TickType_t ms = fr_ticks_to_ms(xTicksToDelay);
 
-	if (ms == 0)
-		ms = 1;
-	if (ms == portMAX_DELAY)
-		ms = 0xffffffffu;
-	(void)ulmk_sleep_ms((uint32_t)ms);
+	/* Unlike queue waits, a delay of zero still sleeps for one ms. */
+	(void)ulmk_sleep_ms(ms ? ms : 1u);
 }
 
 void vTaskDelayUntil(TickType_t *const pxPreviousWakeTime,
@@ -248,30 +244,22 @@ BaseType_t xTaskNotifyWait(uint32_t ulBitsToClearOnEntry,
 			   TickType_t xTicksToWait)
 {
 	struct tskTaskControlBlock *tcb = fr_task_current();
-	uint32_t bits;
-	int err;
 
-	if (!tcb)
+	if (!tcb) {
 		return pdFAIL;
+	}
 
 	__atomic_and_fetch(&tcb->notify_value, ~ulBitsToClearOnEntry,
 			   __ATOMIC_SEQ_CST);
 
-	if (!tcb->notify_pending) {
-		if (xTicksToWait == 0)
-			return pdFALSE;
-		if (xTicksToWait == portMAX_DELAY)
-			err = ulmk_notif_wait(tcb->notif, FR_NOTIFY_BIT, &bits);
-		else
-			err = ulmk_notif_wait_timeout(
-				tcb->notif, FR_NOTIFY_BIT, &bits,
-				(uint32_t)fr_ticks_to_ms(xTicksToWait));
-		if (err != ULMK_OK)
-			return pdFALSE;
+	if (!tcb->notify_pending &&
+	    !fr_wait_for_bits(tcb->notif, FR_NOTIFY_BIT, xTicksToWait)) {
+		return pdFALSE;
 	}
 
-	if (pulNotificationValue)
+	if (pulNotificationValue) {
 		*pulNotificationValue = tcb->notify_value;
+	}
 	tcb->notify_pending = 0;
 	__atomic_and_fetch(&tcb->notify_value, ~ulBitsToClearOnExit,
 			   __ATOMIC_SEQ_CST);
@@ -282,32 +270,25 @@ BaseType_t xTaskNotifyWait(uint32_t ulBitsToClearOnEntry,
 uint32_t ulTaskNotifyTake(BaseType_t xClearCountOnExit, TickType_t xTicksToWait)
 {
 	struct tskTaskControlBlock *tcb = fr_task_current();
-	uint32_t val;
-	uint32_t bits;
-	int err;
+	uint32_t count;
 
-	if (!tcb)
+	if (!tcb) {
 		return 0;
+	}
 
 	while (tcb->notify_value == 0) {
-		if (xTicksToWait == 0)
+		if (!fr_wait_for_bits(tcb->notif, FR_NOTIFY_BIT, xTicksToWait)) {
 			return 0;
-		if (xTicksToWait == portMAX_DELAY)
-			err = ulmk_notif_wait(tcb->notif, FR_NOTIFY_BIT, &bits);
-		else
-			err = ulmk_notif_wait_timeout(
-				tcb->notif, FR_NOTIFY_BIT, &bits,
-				(uint32_t)fr_ticks_to_ms(xTicksToWait));
-		if (err != ULMK_OK)
-			return 0;
+		}
 		(void)ulmk_notif_poll(tcb->notif, FR_NOTIFY_BIT);
 	}
 
-	val = tcb->notify_value;
-	if (xClearCountOnExit)
+	count = tcb->notify_value;
+	if (xClearCountOnExit) {
 		tcb->notify_value = 0;
-	else if (val)
-		tcb->notify_value = val - 1u;
+	} else if (count) {
+		tcb->notify_value = count - 1u;
+	}
 	tcb->notify_pending = (tcb->notify_value != 0);
-	return val;
+	return count;
 }
