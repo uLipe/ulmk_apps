@@ -8,7 +8,8 @@ FR := ../freertos
 DISPLAY := $(LINUM)/drivers/display
 TOUCH := $(LINUM)/drivers/touch
 LV := ../lvgl_benchmark/src
-SCREEN := $(DRIVERS)/classes/screen/screen.c
+SCREEN := $(DRIVERS)/classes/screen/client.c $(DRIVERS)/classes/screen/_protocol.h
+SCREEN_SERVER := $(DRIVERS)/classes/screen/server.c $(DRIVERS)/classes/screen/_hardware.h
 DEVICE_HEADERS := $(DRIVERS)/include/ulmk_device.h $(DRIVERS)/include/ulmk/screen.h
 CPPFLAGS := -I. -I$(ULMK)/include
 PANEL_FLAGS := -I$(BUILD) -I$(LINUM) -I../deps/lvgl -DLV_CONF_SKIP \
@@ -40,16 +41,17 @@ $(BUILD)/devices.inc: $(BUILD)/board.dtb $(DRIVERS)/tools/gen_devices.py
 
 $(BUILD)/dirty: dirty.c $(LV)/port_disp.c $(LV)/port_disp.h ulmk_syscall_abi.h \
 		$(DISPLAY)/include/display.h $(DISPLAY)/src/client.c $(DISPLAY)/src/server.c \
-		$(DISPLAY)/src/_hardware.h \
-		$(DISPLAY)/src/display_internal.h $(LINUM)/board_cache.c $(LINUM)/board_cache.h \
+		$(DISPLAY)/src/_hardware.h $(LINUM)/drivers/common/_startup.h \
+		$(LINUM)/board_cache.c $(LINUM)/board_cache.h \
+		$(DRIVERS)/tests/conformance/screen/_ipc.h $(SCREEN_SERVER) \
 		$(SCREEN) $(DEVICE_HEADERS) $(BUILD)/ulmk/resources.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(PANEL_FLAGS) -I$(DISPLAY)/src \
-		dirty.c $(DISPLAY)/src/client.c $(LINUM)/board_cache.c $(SCREEN) $(LDFLAGS) -o $@
+		-I$(DRIVERS)/tests/conformance -pthread \
+		$(filter-out $(LV)/port_disp.c,$(filter %.c,$^)) $(LDFLAGS) -o $@
 
 $(BUILD)/panel: panel.c $(LINUM)/board_services.c $(LINUM)/board_services.h \
-		$(LINUM)/../common/start.c $(DISPLAY)/src/display_internal.h \
 		$(DISPLAY)/include/display.h $(TOUCH)/include/touch.h \
-		$(TOUCH)/src/client.c $(TOUCH)/src/touch_internal.h \
+		$(TOUCH)/src/client.c $(DRIVERS)/classes/input/_protocol.h \
 		$(LV)/port_indev.c $(LV)/port_indev.h $(LV)/port_disp.c $(LV)/port_disp.h \
 		$(LV)/root_thread.c $(LV)/port_tick.c ulmk_syscall_abi.h \
 		$(SCREEN) $(DEVICE_HEADERS) $(DRIVERS)/include/ulmk/input.h \
@@ -59,7 +61,7 @@ $(BUILD)/panel: panel.c $(LINUM)/board_services.c $(LINUM)/board_services.h \
 		$(DRIVERS)/manager/registry.c $(DRIVERS)/manager/device_internal.h \
 		$(DRIVERS)/include/ulmk/driver.h $(BUILD)/devices.inc \
 		$(BUILD)/ulmk/resources.h $(BUILD)/resources.c
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(PANEL_FLAGS) -I$(TOUCH)/src -I$(DISPLAY)/src \
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(PANEL_FLAGS) \
 		$(filter %.c,$^) $(LDFLAGS) -o $@
 
 run: all

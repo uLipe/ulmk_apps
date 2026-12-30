@@ -3,7 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
-#include "server.c"
+#include <screen/_ipc.h>
+#include "_hardware.h"
 #include "../lvgl_benchmark/src/port_disp.c"
 
 #define STRIDE	(DISPLAY_W * DISPLAY_BPP)
@@ -33,14 +34,29 @@ int ulmk_device_open(const char *path, ulmk_dev_t *dev)
 	return ULMK_OK;
 }
 
-void display_hw_on(int on)
+int display_hw_init(struct screen_hw *hw)
 {
-	assert(on == 1);
+	assert(hw->vsync == 2u && display_ep() == ULMK_EP_INVALID);
+	return ULMK_OK;
 }
 
-int display_hw_present(uint32_t addr)
+int display_hw_blank(struct screen_hw *hw, bool blank)
 {
-	assert(cleaned > 0u);
+	assert(hw->vsync == 2u && !blank);
+	return ULMK_OK;
+}
+
+int display_hw_write(struct screen_hw *hw, uint32_t back, uint16_t x, uint16_t y,
+		     const uint16_t *pixels, uint16_t count)
+{
+	assert(hw->vsync == 2u && back == ULMK_BOARD_SDRAM_BASE && back != front);
+	assert(x == 3u && y == 8u && count == 1u && pixels[0] == 0x4321u);
+	return ULMK_OK;
+}
+
+int display_hw_present(struct screen_hw *hw, uint32_t addr)
+{
+	assert(hw->vsync == 2u && cleaned > 0u && addr != front);
 	cleaned_at_swap = cleaned;
 	swaps++;
 	if (!swap_error) {
@@ -51,11 +67,24 @@ int display_hw_present(uint32_t addr)
 
 uint32_t mock_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 {
-	ulmk_msg_t reply = {0};
-	ulmk_msg_t *msg;
-	int rc;
+	const ulmk_thread_attr_t *attr;
 
 	switch (nr) {
+	case ULMK_SYS_EP_CREATE:
+		return 1u;
+	case ULMK_SYS_NOTIF_CREATE:
+		return 2u;
+	case ULMK_SYS_IRQ_BIND_HW:
+		assert(a == ULMK_BOARD_IRQ_LTDC && b == 2u && !c);
+		return ULMK_OK;
+	case ULMK_SYS_IRQ_ENABLE:
+		assert(a == ULMK_BOARD_IRQ_LTDC);
+		return ULMK_OK;
+	case ULMK_SYS_THREAD_SPAWN:
+		attr = (const ulmk_thread_attr_t *)a;
+		assert(attr->entry == screen_server && attr->privilege == ULMK_PRIV_DRIVER);
+		start_server(attr->arg);
+		return 3u;
 	case ULMK_SYS_MMAP:
 		assert(a == ULMK_BOARD_SDRAM_BASE && b == DISPLAY_FB_MAP_SIZE);
 		assert(c == (ULMK_PERM_READ | ULMK_PERM_WRITE) && d == ULMK_MMAP_SHARED);
@@ -66,21 +95,11 @@ uint32_t mock_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintpt
 		start[cleaned] = a;
 		bytes[cleaned++] = b;
 		return cache_error;
-	case ULMK_SYS_EP_CALL:
-		assert(a == g_display_ep);
-		if (call_error) {
+	default:
+		if (nr == ULMK_SYS_EP_CALL && call_error) {
 			return call_error;
 		}
-		msg = (ulmk_msg_t *)b;
-		rc = dispatch(msg);
-		display_pack_reply(&reply, rc, msg->label == DISPLAY_MSG_WRITE && !rc ? back : 0u);
-		if (msg->label == DISPLAY_MSG_INFO && rc == ULMK_OK) {
-			display_pack_info(&reply);
-		}
-		*msg = reply;
-		return ULMK_OK;
-	default:
-		assert(0);
+		return screen_ipc(nr, a, b, c, 1u);
 	}
 }
 
@@ -137,6 +156,9 @@ void lv_display_set_buffers(lv_display_t *disp, void *a, void *b, uint32_t size,
 
 static void map_buffers(uint8_t *a, uint8_t *b)
 {
+	const uint8_t color[] = { 0x21u, 0x43u };
+	const ulmk_screen_rect_t pixel = { 3u, 8u, 1u, 1u };
+	const ulmk_screen_buffer_t src = { color, sizeof(color), 2u, ULMK_SCREEN_RGB565 };
 	static const struct display_rect rects[] = {
 		{ .x = 3, .y = 8, .w = 1, .h = 1 },
 		{ .x = 0, .y = 15, .w = DISPLAY_W, .h = 2 },
@@ -160,6 +182,7 @@ static void map_buffers(uint8_t *a, uint8_t *b)
 	assert(buffers.info.caps & ULMK_SCREEN_CAP_VSYNC);
 	assert(buffers.frame_bytes == DISPLAY_FB_BYTES);
 	assert((uint8_t *)buffers.fb[0] == a && (uint8_t *)buffers.fb[1] == b);
+	assert(ulmk_screen_write(&screen, &pixel, &src) == ULMK_OK && !swaps && !cleaned);
 }
 
 static void frames(uint8_t *a, uint8_t *b)
@@ -221,7 +244,6 @@ static void failures(uint8_t *fb)
 {
 	struct display_rect bad = { .x = DISPLAY_W - 1, .w = 2, .h = 1 };
 	ulmk_screen_rect_t outside = { .x = DISPLAY_W - 1, .w = 2, .h = 1 };
-	ulmk_msg_t msg = { .label = DISPLAY_MSG_RECT };
 	unsigned before = swaps;
 
 	cleaned = 0u;
@@ -230,11 +252,7 @@ static void failures(uint8_t *fb)
 	assert(display_present_rects(fb, &bad, 1u) == ULMK_EINVAL);
 	assert(ulmk_screen_present_rects(&screen, fb, &outside, 1u) == ULMK_EINVAL);
 	assert(ulmk_screen_present_rects(&screen, fb + 2, NULL, 0u) == ULMK_EINVAL);
-	assert(dispatch(&msg) == ULMK_EINVAL);
-	msg.words[1] = (uintptr_t)fb;
-	msg.words[4] = UINT32_MAX;
-	msg.words[5] = 1u;
-	assert(dispatch(&msg) == ULMK_EINVAL);
+	assert(display_present((void *)front) == ULMK_EINVAL);
 	call_error = ULMK_ESRCH;
 	assert(display_present(fb) == ULMK_ESRCH);
 	assert(port_disp_blank() == ULMK_ESRCH);
@@ -257,9 +275,10 @@ int main(void)
 	uint8_t *a = (uint8_t *)display_fb(0u);
 	uint8_t *b = (uint8_t *)display_fb(1u);
 
-	g_display_ep = 1u;
-	back = (uintptr_t)b;
 	front = (uintptr_t)a;
+	assert(display_on(1) == ULMK_ESRCH);
+	assert(display_init(0u) == 3u && display_ep() == 1u);
+	assert(display_init(0u) == ULMK_TID_INVALID);
 	assert(display_on(1) == ULMK_OK);
 	assert((uintptr_t)a == ULMK_BOARD_SDRAM_BASE);
 	assert((uintptr_t)b == (uintptr_t)a + DISPLAY_FB_BYTES && !display_fb(2u));
@@ -267,5 +286,6 @@ int main(void)
 	frames(a, b);
 	failures(b);
 	assert(maps == 2u);
+	stop_server();
 	return 0;
 }

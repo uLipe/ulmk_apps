@@ -7,9 +7,11 @@
 #include <gpio.h>
 #include <i2c.h>
 #include <i2c/_protocol.h>
+#include <input/_protocol.h>
 #include <pinmux.h>
 #include <pwm.h>
 #include <pwm/_protocol.h>
+#include <screen/_protocol.h>
 #include <touch.h>
 #include <src/display/lv_display_private.h>
 #include <src/indev/lv_indev_private.h>
@@ -17,8 +19,6 @@
 #include "board_leds.h"
 #include "board_services.h"
 #include "board_timer.h"
-#include "display_internal.h"
-#include "touch_internal.h"
 #include "../lvgl_benchmark/src/port_disp.h"
 #include "../lvgl_benchmark/src/port_indev.h"
 
@@ -206,28 +206,33 @@ void app_benchmark_run(void)
 static int panel_call(ulmk_ep_t ep, ulmk_msg_t *msg)
 {
 	if (ep == display_ep()) {
-		assert(msg->label == DISPLAY_MSG_INFO);
-		display_pack_reply(msg, ULMK_OK, 0u);
-		display_pack_info(msg);
+		const ulmk_screen_info_t info = {
+			.width = DISPLAY_W, .height = DISPLAY_H,
+			.format = ULMK_SCREEN_RGB565,
+			.caps = ULMK_SCREEN_CAP_DIRECT | ULMK_SCREEN_CAP_VSYNC,
+		};
+
+		assert(msg->label == SCREEN_INFO);
+		screen_pack_info(msg, &info, ULMK_BOARD_SDRAM_BASE, DISPLAY_FB_MAP_SIZE);
 		return ULMK_OK;
 	}
 	assert(ep == g_touch_ep);
 	switch (msg->label) {
-	case TOUCH_MSG_INFO:
-		touch_pack_info(msg);
+	case INPUT_MSG_INFO:
+		input_pack_info(msg, ULMK_BOARD_DISPLAY_W, ULMK_BOARD_DISPLAY_H);
 		return info_error;
-	case TOUCH_MSG_WAIT:
-		assert(touch_timeout(msg) == 1000u);
+	case INPUT_MSG_WAIT:
+		assert(input_timeout(msg) == 1000u);
 		break;
-	case TOUCH_MSG_POLL:
+	case INPUT_MSG_POLL:
 		polls++;
 		break;
-	case TOUCH_MSG_READ_XY:
+	case INPUT_MSG_READ:
 		break;
 	default:
 		assert(0);
 	}
-	touch_pack_reply(msg, sample, sample_x, sample_y);
+	input_pack_pointer(msg, sample, sample_x, sample_y);
 	return ULMK_OK;
 }
 
