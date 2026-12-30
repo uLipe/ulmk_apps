@@ -36,7 +36,7 @@ for color depth and heap settings. The [display](../lvgl_benchmark/src/port_disp
 integrations live outside the library.
 
 **Exercise.** Where would you look if a press appears at the wrong
-coordinates? Follow `ev.x` and `ev.y` in the input integration back to the
-device event before changing a widget.
+coordinates? Compare the coordinates from `touch_poll()` with the LVGL
+pointer position. Check that the return value is `1` before using `x` and `y`.
 
 Next: [Run the display and touch examples](../docs/en/user-guide/index.md).

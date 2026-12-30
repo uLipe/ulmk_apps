@@ -7,21 +7,25 @@ blocked client wake up? How long does it wait? A **gate** is one program
 run in one configuration with a specific acceptance condition. A pass
 applies to that combination, not every build of the kernel.
 
-## Check the adapters without a board
+## Test FreeRTOS and LVGL without a board
 
-From `ulmk_apps/`, with `ulmk/` alongside it, the dev image available and
-the LVGL submodule initialized, run:
+From `ulmk_apps/`, with sibling `ulmk/` and `ulmk_boards/` checkouts, the
+dev image available and the LVGL submodule initialized, run:
 
 ```bash
 docker run --rm -v "$PWD:/workspace/ulmk_apps:ro" \
+  -v "$PWD/../ulmk_boards:/workspace/ulmk_boards:ro" \
   -v "$PWD/../ulmk:/workspace/ulmk:ro" -w /workspace/ulmk_apps/tests \
   ulipe-microkernel:dev make gen_config run
 ```
 
 [FreeRTOS](../../../tests/queue.c) scripts notification wakeups and timeout
-results. [LVGL](../../../tests/dirty.c) checks the display payload at
-`ulmk_write`, including full-frame fallback and blanking. Both run in
-`/tmp` in the container. They do not measure scheduling or test a panel.
+results. The [graphics tests](../../../tests/Makefile) generate Linum resources
+from DTS and exercise panel startup and native presentation: alternating
+buffers, current and previous dirty areas, full-frame fallback and blanking.
+The binaries run in `/tmp` in the container. They cannot confirm physical
+cache coherency, IRQ delivery or panel output. Test the
+[generic DM separately](../porting/index.md#test-the-generic-dm-independently).
 
 ## Find a case
 

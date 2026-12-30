@@ -56,10 +56,10 @@ An example layout. The services and memory regions depend on the configuration.
 
 Changing the number in the reply belongs here. Changing how a display
 controller sends pixels belongs in its driver. Between them is an agreement
-on what a request means. For example, the
-[display interface](../../../ulmk_device_classes/include/ulmk_device_display.h)
-lets a program request a buffer without knowing which controller drives it.
-The implementation can change when you rebuild for a different target.
+on what a request means. On Linum, [display_hello](../../../display_hello/src/root_thread.c)
+maps shared memory and paints a buffer. The public `display_present()`
+client asks the display server to present it. The application never needs
+the controller registers or a device registry.
 
 **Exercise.** Could `ping_pong` and `display_hello` run together just by
 selecting both? Check the [second registration](../../../display_hello/CMakeLists.txt).

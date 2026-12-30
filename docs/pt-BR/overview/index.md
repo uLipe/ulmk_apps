@@ -60,10 +60,10 @@ Exemplo de organização. A lista de serviços e as regiões de memória depende
 
 Quer mudar o número devolvido? A mudança fica aqui. Quer mudar a forma como
 o controlador envia pixels à tela? Isso cabe ao driver. O que une os dois é
-um acordo sobre o significado de cada pedido. A
-[interface de vídeo](../../../ulmk_device_classes/include/ulmk_device_display.h),
-por exemplo, permite solicitar um buffer sem conhecer o controlador. Ao
-recompilar para outra plataforma, a implementação pode mudar.
+um acordo sobre o significado de cada pedido. Na Linum, [display_hello](../../../display_hello/src/root_thread.c)
+mapeia a memória compartilhada e pinta um buffer. O cliente público
+`display_present()` pede ao servidor que o exiba. A aplicação não precisa
+dos registradores do controlador nem de um cadastro de dispositivos.
 
 **Exercício.** Bastaria selecionar `ping_pong` e `display_hello` para rodar os
 dois juntos? Confira o [segundo registro](../../../display_hello/CMakeLists.txt).

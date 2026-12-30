@@ -15,9 +15,9 @@ deste repositório.
 
 1. [Visão geral](docs/pt-BR/overview/index.md) — quem inicia a aplicação?
 2. [Primeiros passos](docs/pt-BR/getting-started/index.md) — compile, rode e altere o `ping_pong`.
-3. [Guia de uso](docs/pt-BR/user-guide/index.md) — desenhe na tela, leia o toque e rode o LVGL.
+3. [Guia de uso](docs/pt-BR/user-guide/index.md) — desenhe, leia o toque e rode o LVGL na Witte Linum.
 4. [Guia de desenvolvimento](docs/pt-BR/developer-guide/index.md) — acompanhe uma mensagem e defina a resposta.
-5. [Porte](docs/pt-BR/porting/index.md) — conecte serviços e dispositivos a uma nova plataforma.
+5. [Porte](docs/pt-BR/porting/index.md) — migre do registro de dispositivos para os clientes IPC nativos.
 6. [Referência](docs/pt-BR/reference/index.md) — escolha o que verificar e interprete os tempos.
 
 Já tem código para reaproveitar? Consulte o [subconjunto da API do FreeRTOS](freertos/README.pt-BR.md)

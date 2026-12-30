@@ -37,7 +37,7 @@ comece por [lv_conf.h](../lvgl_benchmark/lv_conf.h). A integração com
 e [relógio](../lvgl_benchmark/src/port_tick.c) fica fora da biblioteca.
 
 **Exercício.** Onde procurar se o toque aparecer nas coordenadas erradas?
-Antes de alterar um elemento da interface, siga `ev.x` e `ev.y` no código
-de entrada até o evento recebido do dispositivo.
+Compare as coordenadas de `touch_poll()` com a posição do ponteiro no LVGL.
+Confira se o retorno é `1` antes de usar `x` e `y`.
 
 A seguir: [Rode os exemplos de vídeo e toque](../docs/pt-BR/user-guide/index.md).

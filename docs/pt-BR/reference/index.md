@@ -8,22 +8,25 @@ Um cliente bloqueado volta a executar? Quanto tempo ele espera? Um **gate**
 específico. A aprovação vale para essa combinação, não para toda compilação
 do kernel.
 
-## Verifique os adaptadores sem uma placa
+## Teste FreeRTOS e LVGL sem uma placa
 
-Em `ulmk_apps/`, com `ulmk/` ao lado, a imagem de desenvolvimento disponível
-e o submódulo LVGL inicializado, execute:
+Em `ulmk_apps/`, com `ulmk/` e `ulmk_boards/` ao lado, a imagem de
+desenvolvimento disponível e o submódulo LVGL inicializado, execute:
 
 ```bash
 docker run --rm -v "$PWD:/workspace/ulmk_apps:ro" \
+  -v "$PWD/../ulmk_boards:/workspace/ulmk_boards:ro" \
   -v "$PWD/../ulmk:/workspace/ulmk:ro" -w /workspace/ulmk_apps/tests \
   ulipe-microkernel:dev make gen_config run
 ```
 
 O teste do [FreeRTOS](../../../tests/queue.c) simula notificações e prazos
-esgotados. O do [LVGL](../../../tests/dirty.c) confere a mensagem de vídeo
-em `ulmk_write`, inclusive o pedido de quadro inteiro e a limpeza da tela.
-Ambos rodam em `/tmp` no container. Não medem o escalonamento nem testam
-um painel físico.
+esgotados. Os [testes gráficos](../../../tests/Makefile) geram os recursos da
+Linum pelo DTS e verificam a partida do painel e a apresentação nativa:
+buffers alternados, áreas do quadro atual e do anterior, atualização integral
+e limpeza da tela. Os executáveis rodam em `/tmp` no contêiner. Não comprovam
+coerência de cache, entrega de IRQs nem saída do painel em hardware.
+Teste o [DM genérico separadamente](../porting/index.md#teste-o-dm-genérico-de-forma-independente).
 
 ## Encontre o caso
 

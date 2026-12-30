@@ -85,8 +85,9 @@ Compare com o [laço do LVGL](../../../lvgl_benchmark/src/app_benchmark.c):
 `lv_timer_handler()` executa o trabalho pendente e sugere a próxima espera.
 Zero manda repetir logo; sem temporizador pendente ou com espera acima de
 10 ms, a thread dorme 5 ms. A [função do relógio](../../../lvgl_benchmark/src/port_tick.c)
-lê o tempo em milissegundos. Consultar o relógio e esperar o tempo passar são
-operações distintas.
+pede à raiz o tempo em milissegundos por IPC. Só a raiz lê TIM2. O serviço
+precisa amostrar o contador de 32 bits antes de cada volta completa (cerca
+de 17,9 segundos a 240 MHz). Consultar o relógio não é dormir.
 
 ## Defina a entrada do seu componente
 

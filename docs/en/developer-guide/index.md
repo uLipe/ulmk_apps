@@ -80,9 +80,9 @@ There is no dedicated timer server on this path.
 Compare the [LVGL loop](../../../lvgl_benchmark/src/app_benchmark.c):
 `lv_timer_handler()` runs due work and suggests the next delay. Zero means
 run again; no pending timer or a delay above 10 ms becomes a 5 ms sleep.
-The [clock callback](../../../lvgl_benchmark/src/port_tick.c) reads elapsed
-milliseconds. Asking what time it is and waiting for time to pass are
-different operations.
+The [clock callback](../../../lvgl_benchmark/src/port_tick.c) requests elapsed milliseconds from the root over IPC. Only the root reads
+TIM2. The clock service must sample the 32-bit counter at least once per
+wrap (about 17.9 seconds at 240 MHz). A clock request is not a sleep.
 
 ## Give your own component an entry point
 
