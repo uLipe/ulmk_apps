@@ -4,6 +4,7 @@
 
 #include <lvgl.h>
 
+int port_disp_map(void);
 lv_display_t *port_disp_init(void);
 int port_disp_blank(void);
 

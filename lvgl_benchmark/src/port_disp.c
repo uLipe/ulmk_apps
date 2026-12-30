@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <lvgl.h>
-#include <display.h>
+#include <ulmk/screen.h>
 #include "board_console.h"
 #include "port_disp.h"
 
@@ -13,8 +13,10 @@
 static uint32_t g_fps_frames;
 static uint32_t g_fps_t0_ms;
 
-static struct display_rect g_previous[MAX_DIRTY];
-static struct display_rect g_present_rects[MAX_DIRTY * 2u];
+static ulmk_dev_t screen;
+static ulmk_screen_buffers_t buffers;
+static ulmk_screen_rect_t g_previous[MAX_DIRTY];
+static ulmk_screen_rect_t g_present_rects[MAX_DIRTY * 2u];
 static uint16_t g_previous_count;
 static uint16_t g_current_count;
 static bool g_previous_full;
@@ -42,14 +44,14 @@ static void record_dirty(const lv_area_t *area)
 {
 	if (g_current_full || g_current_count == MAX_DIRTY ||
 	    area->x1 < 0 || area->y1 < 0 || area->x2 < area->x1 ||
-	    area->y2 < area->y1 || area->x2 >= (int32_t)DISPLAY_W ||
-	    area->y2 >= (int32_t)DISPLAY_H) {
+	    area->y2 < area->y1 || area->x2 >= buffers.info.width ||
+	    area->y2 >= buffers.info.height) {
 		g_current_full = true;
 		return;
 	}
 
 	/* LVGL includes both endpoints; the driver expects extents. */
-	g_present_rects[g_current_count++] = (struct display_rect){
+	g_present_rects[g_current_count++] = (ulmk_screen_rect_t){
 		.x = (uint16_t)area->x1,
 		.y = (uint16_t)area->y1,
 		.w = (uint16_t)(area->x2 - area->x1 + 1),
@@ -64,13 +66,13 @@ static int present_frame(uint8_t *px_map)
 
 	/* DIRECT also syncs the previous frame's changes into this buffer. */
 	if (g_current_full || g_previous_full) {
-		rc = display_present(px_map);
+		rc = ulmk_screen_present_rects(&screen, px_map, NULL, 0u);
 	} else {
 		for (i = 0u; i < g_previous_count; i++) {
 			g_present_rects[g_current_count + i] = g_previous[i];
 		}
-		rc = display_present_rects(px_map, g_present_rects,
-					   g_current_count + g_previous_count);
+		rc = ulmk_screen_present_rects(&screen, px_map, g_present_rects,
+					       g_current_count + g_previous_count);
 	}
 	if (rc != ULMK_OK) {
 		return rc;
@@ -98,11 +100,18 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 	lv_display_flush_ready(disp);
 }
 
+int port_disp_map(void)
+{
+	int rc = ulmk_device_open("/dev/screen0", &screen);
+
+	return rc == ULMK_OK ? ulmk_screen_map(&screen, &buffers) : rc;
+}
+
 lv_display_t *port_disp_init(void)
 {
 	lv_display_t *disp;
 
-	disp = lv_display_create(DISPLAY_W, DISPLAY_H);
+	disp = lv_display_create(buffers.info.width, buffers.info.height);
 	if (!disp) {
 		return NULL;
 	}
@@ -112,7 +121,7 @@ lv_display_t *port_disp_init(void)
 	if (port_disp_blank() != ULMK_OK) {
 		return NULL;
 	}
-	board_console_printf("lvgl DIRECT %ux%u\r\n", DISPLAY_W, DISPLAY_H);
+	board_console_printf("lvgl DIRECT %ux%u\r\n", buffers.info.width, buffers.info.height);
 	return disp;
 }
 
@@ -123,20 +132,23 @@ int port_disp_blank(void)
 	uint16_t *next;
 	int rc;
 
-	back = display_write(0u, 0u, DISPLAY_W, DISPLAY_H);
-	if (!disp || !back) {
+	if (!disp) {
 		return ULMK_EINVAL;
 	}
-	next = display_fb(back == display_fb(0u) ? 1u : 0u);
-	lv_memzero(back, DISPLAY_FB_BYTES);
-	rc = display_present(back);
+	rc = ulmk_screen_back(&screen, &buffers, &back);
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	lv_memzero(next, DISPLAY_FB_BYTES);
+	next = buffers.fb[back == buffers.fb[0] ? 1u : 0u];
+	lv_memzero(back, buffers.frame_bytes);
+	rc = ulmk_screen_present_rects(&screen, back, NULL, 0u);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	lv_memzero(next, buffers.frame_bytes);
 	lv_ll_clear(&disp->sync_areas);
 	disp->inv_p = 0;
-	lv_display_set_buffers(disp, next, back, DISPLAY_FB_BYTES,
+	lv_display_set_buffers(disp, next, back, buffers.frame_bytes,
 			       LV_DISPLAY_RENDER_MODE_DIRECT);
 
 	/* The first draw target was cleared in full after the swap. */

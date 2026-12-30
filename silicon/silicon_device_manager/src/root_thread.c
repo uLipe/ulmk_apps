@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * silicon_device_manager — echo / display / input dummies through
- * ulmk_device_manager (HIL).
+ * silicon_device_manager — custom echo, display and pointer protocols.
  *
  * Expect: SILICON_DEVICE_MANAGER: PASS
  */

@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #include <ulmk/microkernel.h>
-#include <display.h>
+#include <ulmk/resources.h>
+#include <ulmk_device.h>
 #include "board_console.h"
-#include "board_services.h"
 #include "app_benchmark.h"
+#include "port_disp.h"
 #include "port_tick.h"
 
 /*
@@ -17,7 +18,7 @@ static void lvgl_bench_thread(void *arg)
 	(void)arg;
 	board_console_puts("lvgl_bench running\r\n");
 	/* Both buffers and the LVGL allocator live in this one window. */
-	if (!display_fb_base()) {
+	if (port_disp_map() != ULMK_OK) {
 		board_console_puts("lvgl: SDRAM map failed\r\n");
 		ulmk_thread_exit();
 	}
@@ -30,7 +31,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	ulmk_thread_attr_t attr;
 	ulmk_tid_t tid;
 
-	if (board_panel_init(info, BOARD_PANEL_DISPLAY | BOARD_PANEL_TOUCH) != ULMK_OK) {
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
 		ulmk_thread_exit();
 	}
 	board_console_puts("\r\nlvgl benchmark boot\r\n");

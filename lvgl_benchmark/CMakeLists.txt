@@ -9,8 +9,10 @@ ulmk_component_register(
 		src/port_disp.c
 		src/port_indev.c
 		src/port_tick.c
+	REQUIRES ulmk_userspace_drivers
 	ROOT_THREAD
 )
+set_property(GLOBAL PROPERTY ULMK_DEVICES_lvgl_benchmark screen0 input0)
 
 if(NOT TARGET ulmk_comp_lvgl_benchmark)
 	return()

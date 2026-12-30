@@ -1,37 +1,54 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
-#include <touch.h>
+#include <ulmk/input.h>
 #include "board_console.h"
-#include "board_services.h"
 
 #define TOUCH_SAMPLE_MS	20u
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	uint16_t x;
-	uint16_t y;
+	ulmk_input_t input = {0};
+	ulmk_input_event_t event;
 	int rc;
+	int state = -1;
 	int last_state = -1;
 
-	if (board_panel_init(info, BOARD_PANEL_TOUCH) != ULMK_OK) {
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
+	rc = ulmk_device_open("/dev/input0", &input.dev);
+	if (rc != ULMK_OK) {
+		board_console_printf("touch open err=%d\r\n", rc);
 		ulmk_thread_exit();
 	}
 	board_console_puts("display_touch: ready\r\n");
-	for (;;) {
-		rc = touch_poll(0u, &x, &y);
-		if (rc < 0) {
-			break;
+	rc = ulmk_input_read(&input, &event);
+	while (rc >= 0) {
+		if (rc == 1 && event.type != ULMK_INPUT_SYNC) {
+			if (event.type == ULMK_INPUT_KEY && event.code == ULMK_INPUT_KEY_TOUCH) {
+				state = event.value;
+			}
+			rc = ulmk_input_read(&input, &event);
+			continue;
 		}
-		if (rc != last_state) {
-			last_state = rc;
-			board_console_puts(rc ? "press\r\n" : "release\r\n");
+		if (state != last_state) {
+			last_state = state;
+			board_console_puts(state ? "press\r\n" : "release\r\n");
 		}
-		/* EXTI only reports falling edges, not the release. */
-		rc = last_state ? ulmk_sleep_ms(TOUCH_SAMPLE_MS) : touch_wait(0u, 0u);
-		if (rc != ULMK_OK) {
-			break;
+		if (!state) {
+			rc = ulmk_input_wait(&input, &event, 0u);
+			if (rc != ULMK_ESRCH) {
+				continue;
+			}
+			/* A short contact may already be gone after wakeup. */
+		} else {
+			rc = ulmk_sleep_ms(TOUCH_SAMPLE_MS);
+			if (rc != ULMK_OK) {
+				break;
+			}
 		}
+		rc = ulmk_input_read(&input, &event);
 	}
 	board_console_printf("touch sample err=%d\r\n", rc);
 	ulmk_thread_exit();

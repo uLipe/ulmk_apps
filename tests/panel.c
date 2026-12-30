@@ -1,19 +1,28 @@
 /* SPDX-License-Identifier: MIT */
 #include <assert.h>
 #include <setjmp.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <display.h>
 #include <gpio.h>
 #include <i2c.h>
+#include <i2c/_protocol.h>
 #include <pinmux.h>
 #include <pwm.h>
+#include <pwm/_protocol.h>
 #include <touch.h>
+#include <src/display/lv_display_private.h>
+#include <src/indev/lv_indev_private.h>
 #include "board_console.h"
 #include "board_leds.h"
 #include "board_services.h"
 #include "board_timer.h"
+#include "display_internal.h"
 #include "touch_internal.h"
-#include "../lvgl_benchmark/src/port_indev.c"
+#include "../lvgl_benchmark/src/port_disp.h"
+#include "../lvgl_benchmark/src/port_indev.h"
+
+extern const ulmk_boot_resource_t ulmk_board_resources[];
 
 enum stage {
 	CONSOLE = 1, CLOCK, PADS, BUS, PROBE, TOUCH, DISPLAY, ON, PWM, CONFIG, ENABLE,
@@ -22,14 +31,23 @@ enum stage {
 
 static enum stage fail;
 static uint32_t started;
+static bool managed;
 static jmp_buf done;
 static int mapped;
 static int map_error;
 static unsigned reads;
 static unsigned replies;
 static ulmk_thread_attr_t worker;
+ulmk_ep_t g_pwm_ep = 1u;
+ulmk_ep_t g_i2c_eps[I2C_CONTROLLERS] = { 2u };
 ulmk_ep_t g_touch_ep = 3u;
+static lv_indev_t pointer;
+static lv_display_t display;
+static int info_error;
+static unsigned polls;
 static int sample;
+static uint16_t sample_x = 1023u;
+static uint16_t sample_y = 599u;
 
 static int step(enum stage stage)
 {
@@ -38,6 +56,13 @@ static int step(enum stage stage)
 	assert(!(started & bit));
 	if (stage == GPIO_START) {
 		assert(started == (2u << PADS) - 2u);
+	} else if (managed && stage == PWM) {
+		/* The device graph starts PWM before SCREEN, unlike board_panel_init. */
+		assert(started & (1u << LEDS));
+	} else if (managed && stage == DISPLAY) {
+		assert(started & (1u << PWM));
+	} else if (managed && stage == CONFIG) {
+		assert(started & (1u << ON));
 	} else if (stage != CONSOLE && stage != DISPLAY) {
 		assert(started & (bit >> 1));
 	}
@@ -91,10 +116,20 @@ ulmk_tid_t touch_init(uint8_t n)
 	return step(TOUCH) == ULMK_OK;
 }
 
+ulmk_ep_t touch_ep(void)
+{
+	return g_touch_ep;
+}
+
 ulmk_tid_t display_init(uint8_t n)
 {
 	assert(!n && (started & (1u << PADS)));
 	return step(DISPLAY) == ULMK_OK;
+}
+
+ulmk_ep_t display_ep(void)
+{
+	return 4u;
 }
 
 int display_on(int on)
@@ -129,7 +164,7 @@ void board_console_puts(const char *s)
 void board_console_printf(const char *fmt, ...)
 {
 	(void)fmt;
-	assert(sample < 0 || ((started & (1u << CONSOLE)) && fail != CONSOLE));
+	assert((started & (1u << CONSOLE)) && fail != CONSOLE);
 }
 
 uint32_t board_timer_now_ticks(void)
@@ -138,11 +173,28 @@ uint32_t board_timer_now_ticks(void)
 	return UINT32_MAX - 10u + reads++ * (ULMK_BOARD_FSTM_HZ / 2000u);
 }
 
-void *display_fb_base(void)
+lv_indev_t *lv_indev_create(void)
 {
-	assert(!mapped);
-	mapped++;
-	return map_error ? NULL : (void *)(uintptr_t)ULMK_BOARD_SDRAM_BASE;
+	assert(!info_error);
+	return &pointer;
+}
+
+void lv_indev_set_type(lv_indev_t *indev, lv_indev_type_t type)
+{
+	assert(indev == &pointer && type == LV_INDEV_TYPE_POINTER);
+	indev->type = type;
+}
+
+void lv_indev_set_read_cb(lv_indev_t *indev, lv_indev_read_cb_t cb)
+{
+	assert(indev == &pointer && cb);
+	indev->read_cb = cb;
+}
+
+void lv_indev_set_display(lv_indev_t *indev, lv_display_t *disp)
+{
+	assert(indev == &pointer && disp == &display);
+	indev->disp = disp;
 }
 
 void app_benchmark_run(void)
@@ -151,23 +203,46 @@ void app_benchmark_run(void)
 	longjmp(done, 2);
 }
 
+static int panel_call(ulmk_ep_t ep, ulmk_msg_t *msg)
+{
+	if (ep == display_ep()) {
+		assert(msg->label == DISPLAY_MSG_INFO);
+		display_pack_reply(msg, ULMK_OK, 0u);
+		display_pack_info(msg);
+		return ULMK_OK;
+	}
+	assert(ep == g_touch_ep);
+	switch (msg->label) {
+	case TOUCH_MSG_INFO:
+		touch_pack_info(msg);
+		return info_error;
+	case TOUCH_MSG_WAIT:
+		assert(touch_timeout(msg) == 1000u);
+		break;
+	case TOUCH_MSG_POLL:
+		polls++;
+		break;
+	case TOUCH_MSG_READ_XY:
+		break;
+	default:
+		assert(0);
+	}
+	touch_pack_reply(msg, sample, sample_x, sample_y);
+	return ULMK_OK;
+}
+
 uint32_t mock_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 {
-	ulmk_msg_t *msg;
-
-	(void)d;
 	switch (nr) {
 	case ULMK_SYS_EP_CALL:
-		assert(a == g_touch_ep);
-		msg = (ulmk_msg_t *)b;
-		if (msg->label == TOUCH_MSG_WAIT) {
-			assert(touch_timeout(msg) == 1000u);
-		} else {
-			assert(msg->label == TOUCH_MSG_POLL || msg->label == TOUCH_MSG_READ_XY);
-		}
-		touch_pack_reply(msg, sample, 1023u, 599u);
-		return ULMK_OK;
+		return panel_call(a, (ulmk_msg_t *)b);
+	case ULMK_SYS_MMAP:
+		assert(!mapped && a == ULMK_BOARD_SDRAM_BASE && b == DISPLAY_FB_MAP_SIZE);
+		assert(c == (ULMK_PERM_READ | ULMK_PERM_WRITE) && d == ULMK_MMAP_SHARED);
+		mapped++;
+		return map_error ? (uint32_t)ULMK_ENOMEM : (uint32_t)a;
 	case ULMK_SYS_EP_CREATE:
+		assert(started == (2u << LEDS) - 2u);
 		return 42u;
 	case ULMK_SYS_THREAD_SPAWN:
 		worker = *(const ulmk_thread_attr_t *)a;
@@ -193,28 +268,62 @@ uint32_t mock_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintpt
 	}
 }
 
-static void input(void)
+static void bsp_touch(void)
 {
-	lv_indev_data_t data = {0};
 	uint16_t x = 9u;
 	uint16_t y = 7u;
 
 	sample = ULMK_ETIMEOUT;
 	assert(touch_wait(0u, 1000u) == ULMK_ETIMEOUT);
 	assert(touch_read_xy(0u, &x, &y) == ULMK_ETIMEOUT && x == 9u && y == 7u);
+	assert(touch_poll(0u, &x, &y) == ULMK_ETIMEOUT && x == 9u && y == 7u);
 	assert(touch_poll(1u, &x, &y) == ULMK_EINVAL);
 	sample = ULMK_OK;
+	assert(touch_poll(0u, &x, &y) == 0 && x == 9u && y == 7u);
 	assert(touch_read_xy(0u, &x, &y) == ULMK_OK && x == 1023u && y == 599u);
+	x = 9u;
+	y = 7u;
 	sample = 1;
-	indev_read_cb(NULL, &data);
+	assert(touch_poll(0u, &x, &y) == 1 && x == 1023u && y == 599u);
+}
+
+static void input(void)
+{
+	lv_indev_data_t data = {0};
+
+	info_error = ULMK_ESRCH;
+	assert(!port_indev_init(&display));
+	info_error = ULMK_OK;
+	assert(port_indev_init(&display) == &pointer);
+	assert(pointer.type == LV_INDEV_TYPE_POINTER && pointer.disp == &display);
+	assert(pointer.read_cb);
+
+	polls = 0u;
+	sample = 1;
+	pointer.read_cb(&pointer, &data);
 	assert(data.state == LV_INDEV_STATE_PRESSED);
 	assert(data.point.x == 1023 && data.point.y == 599);
-	sample = ULMK_ESRCH;
-	indev_read_cb(NULL, &data);
+	/* No new events for an unchanged contact; LVGL still needs the last point. */
+	data = (lv_indev_data_t){0};
+	pointer.read_cb(&pointer, &data);
 	assert(data.state == LV_INDEV_STATE_PRESSED);
+	assert(data.point.x == 1023 && data.point.y == 599);
+	sample_x = 123u;
+	sample_y = 45u;
+	pointer.read_cb(&pointer, &data);
+	assert(data.state == LV_INDEV_STATE_PRESSED);
+	assert(data.point.x == 123 && data.point.y == 45);
+	sample = ULMK_ESRCH;
+	pointer.read_cb(&pointer, &data);
+	assert(data.state == LV_INDEV_STATE_PRESSED);
+	assert(data.point.x == 123 && data.point.y == 45);
 	sample = 0;
-	indev_read_cb(NULL, &data);
+	sample_x = 0u;
+	sample_y = 0u;
+	pointer.read_cb(&pointer, &data);
 	assert(data.state == LV_INDEV_STATE_RELEASED);
+	assert(data.point.x == 123 && data.point.y == 45);
+	assert(polls == 5u);
 }
 
 static void composition(ulmk_boot_info_t *info)
@@ -255,27 +364,24 @@ static void composition(ulmk_boot_info_t *info)
 
 int main(void)
 {
-	static const ulmk_boot_resource_t resources[] = {
-		[ULMK_RESOURCE_ID_SDRAM] = {
-			ULMK_BOARD_SDRAM_BASE, ULMK_BOARD_SDRAM_SIZE, ULMK_RESOURCE_SDRAM,
-		},
-		[ULMK_RESOURCE_ID_LTDC] = {
-			ULMK_BOARD_LTDC_BASE, ULMK_BOARD_LTDC_MAP_SIZE, ULMK_RESOURCE_MMIO,
-		},
-	};
-	ulmk_boot_info_t info = { .resources = resources };
+	ulmk_boot_info_t info = { .resources = ulmk_board_resources };
 
-	input();
+	bsp_touch();
 	composition(&info);
+	assert(port_disp_map() == ULMK_ESRCH && !mapped);
+	assert(!port_indev_init(&display));
+	managed = true;
+	info.resource_mask = ULMK_RESOURCE_MASK;
 	switch (setjmp(done)) {
 	case 0:
 		ulmk_root_thread(&info);
 		assert(0);
 	case 1:
-		assert(started == (2u << ENABLE) - 2u && !mapped);
+		assert(started == (2u << LEDS) - 2u && !mapped);
 		worker.entry(worker.arg);
 		assert(0);
 	case 2:
+		input();
 		mapped = 0;
 		map_error = 1;
 		worker.entry(worker.arg);
