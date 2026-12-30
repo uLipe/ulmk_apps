@@ -10,7 +10,8 @@ interface inteira. Mantenha o console RTT à vista.
 ## Escolha um programa por vez
 
 Estes exemplos usam a **Witte Linum**. Execute os comandos em `ulmk/`, com
-`ulmk_boards` e `ulmk_apps` ao lado. Siga o guia do BSP da Linum para as
+`ulmk_boards`, `ulmk_apps` e `ulmk_userspace_drivers` ao lado. Cada raiz
+chama `ulmk_device_manager_init(info)` uma vez. Siga o guia do BSP da Linum para as
 dependências, a gravação e o canal 0 do RTT via J-Link. Os comandos **só
 compilam**; cada um substitui `../build/ulipe-arm-witte_linum/ulmk`. Grave o
 ELF correspondente antes de recompilar. Os sinais abaixo são critérios para
@@ -23,12 +24,10 @@ python3 tools/dev.py build --board ../ulmk_boards/witte_linum \
   --clean --no-components --component display_hello
 ```
 
-[display_hello](../../../display_hello/src/root_thread.c) chama
-`board_panel_init(info, BOARD_PANEL_DISPLAY)` para iniciar a tela e a luz de
-fundo sem toque. A raiz mapeia a SDRAM com `display_fb_base()`. Como o LTDC
-começa lendo o buffer 0, o programa preenche `display_fb(1u)` com
-`DISPLAY_W × DISPLAY_H` pixels azuis RGB565 (`0x001F`). Antes de sair,
-chama `display_present(pixels)`.
+[display_hello](../../../display_hello/src/root_thread.c) seleciona `screen0`
+e sua dependência de luz de fundo, sem toque. A raiz abre `/dev/screen0`,
+mapeia a SDRAM e solicita o buffer de fundo. Preenche esse buffer com pixels
+azuis RGB565 (`0x001F`) e apresenta o quadro antes de sair.
 
 Procure `display_hello: PASS` **e** uma tela azul. A mensagem confirma as
 chamadas, não a imagem física. Se o mapeamento falhar, rode `board_sdram_smoke`
@@ -42,12 +41,11 @@ python3 tools/dev.py build --board ../ulmk_boards/witte_linum \
 ```
 
 [display_touch](../../../display_touch/src/root_thread.c) seleciona apenas
-`BOARD_PANEL_TOUCH`. A tela e a luz de fundo ficam desligadas. Depois de
+`input0` e abre `/dev/input0`. A tela e a luz de fundo ficam desligadas. Depois de
 `display_touch: ready`, toque no painel e solte. Espere o estado inicial e,
-depois, `press` e `release` só nas mudanças. Sem toque, o cliente bloqueia em
-`touch_wait(0u, 0u)` até a próxima borda de descida. Durante o toque, dorme
-20 ms entre chamadas de `touch_poll()` porque a interrupção não indica a
-soltura. Um resultado negativo indica erro, não soltura.
+depois, `press` e `release` só nas mudanças. Sem toque, o cliente aguarda
+um evento. Durante o toque, dorme 20 ms entre amostras. Um erro não indica
+soltura.
 
 ## Junte as duas partes com o LVGL
 
@@ -58,7 +56,7 @@ python3 tools/dev.py build --board ../ulmk_boards/witte_linum \
 ```
 
 A [raiz do benchmark](../../../lvgl_benchmark/src/root_thread.c) solicita
-`BOARD_PANEL_DISPLAY | BOARD_PANEL_TOUCH` e atende pedidos de relógio por IPC.
+`screen0 input0` e atende pedidos de relógio por IPC.
 A thread de renderização nasce com 128 KiB de pilha e permissão para mapear
 a SDRAM, não os registradores do controlador. Ela mapeia os dois buffers e
 o heap do LVGL em uma janela antes de iniciar o LVGL.

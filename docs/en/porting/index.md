@@ -38,65 +38,53 @@ acknowledges the interrupt and replies. A notification carries event bits,
 not an entire request. If kernel sleep already provides the required
 resolution, use it directly. Neither design needs a spin delay.
 
-## Migrate from device paths to native IPC
+## Select devices for the image
 
-TC275 Lite and Witte Linum no longer register physical drivers with the
-Device Manager (DM). There is no compatibility switch. The ESP32-P4 BSP
-has been removed; the graphics examples now target Linum with SDRAM.
+Keep `../ulmk_userspace_drivers` alongside `ulmk_apps`. It supplies one
+external component for discovery and typed clients. The ESP32-P4 BSP was
+retired; the graphics examples target Linum with SDRAM.
 
-1. Remove `ulmk_device_manager` and `ulmk_device_classes` from the native
-   component's `REQUIRES`, as in [display_hello](../../../display_hello/CMakeLists.txt).
-   Remove `board_devices` registration, `ulmk_open()` and `ulmk_dev_t`
-   handles. Include only public service and driver headers. Rebuild cleanly
-   with a matching BSP. Do not import a private codec or vendor HAL.
-2. On TC275, remove the `_dm` suffix from the ADC, CAN, PWM and GPIO demos.
-   Call `board_services_start(info)` once in the root. It already starts GPIO.
-   Start optional controllers with `adc_init`, `can_init` or `pwm_init` and
-   check for `ULMK_TID_INVALID` before starting clients. Check operation
-   results separately, for example `adc_read(0u, &raw)` before using `raw`.
-3. On Linum use `board_panel_init(info, flags)` **instead of** the general
-   service initializer. Select only the required chain below. Check `ULMK_OK`
-   before starting workers. Do not repeat a partial startup. Driver clients
-   still use IPC; MMIO stays in the controller's server.
+1. Declare `REQUIRES ulmk_userspace_drivers` as in
+   [display_hello](../../../display_hello/CMakeLists.txt). Set the profile
+   with `set_property(GLOBAL PROPERTY ULMK_DEVICES_display_hello screen0)`.
+   The names refer to nodes under `/ulmk-devices` in the board DTS.
+2. Call `ulmk_device_manager_init(info)` once from root. Check for `ULMK_OK`
+   before starting workers. Do not repeat a partial startup or initialize
+   the panel separately.
+3. Each consumer calls `ulmk_device_open(path, &dev)` with its own reference.
+   For PURE this is a lookup in a static registry without IPC. Check success
+   before using the typed client, which calls the real server endpoint.
+   See `<ulmk_device.h>`, `<ulmk/screen.h>` and `<ulmk/input.h>`.
 
-| Application | Flags and native operations |
+| Application | Profile and use |
 |---|---|
-| [display_hello](../../../display_hello/src/root_thread.c) | `BOARD_PANEL_DISPLAY` checks SDRAM, starts display and PWM backlight. Use `display_fb_base()`, `display_fb(1u)` and `display_present()`. |
-| [display_touch](../../../display_touch/src/root_thread.c) | `BOARD_PANEL_TOUCH` starts the DMA, I2C and touch chain. `touch_poll()` returns `1` with coordinates, `0` for release or a negative error. Use `touch_wait` for an edge and `touch_read_xy` for a checked coordinate read. |
-| [lvgl_benchmark](../../../lvgl_benchmark/src/root_thread.c) | Combine both flags in one call. Give the rendering thread `ULMK_CAP_MAP_SHARED` and the SDRAM resource at creation. No register access is needed. |
+| [display_hello](../../../display_hello/src/root_thread.c) | `screen0`: open `/dev/screen0`, map SDRAM, fill the back buffer and present it. |
+| [display_touch](../../../display_touch/src/root_thread.c) | `input0`: read touch events from `/dev/input0` without starting the display. |
+| [lvgl_benchmark](../../../lvgl_benchmark/src/root_thread.c) | `screen0 input0`: give the rendering thread `ULMK_CAP_MAP_SHARED` and the SDRAM resource at creation. No register access is needed. |
 
 ## Check the picture in memory
 
-Map SDRAM once with `display_fb_base()` **in the drawing thread**. Check
-for `NULL` before using either framebuffer. The mapping also covers the
-[LVGL heap](../../../lvgl_benchmark/lv_conf.h). Getting an address with
-`display_fb()` is not a grant. Keep the two RGB565 buffers disjoint from
+Map SDRAM once with `ulmk_screen_map` **in the drawing thread**. Check
+for `ULMK_OK` before using either framebuffer. The mapping also covers the
+[LVGL heap](../../../lvgl_benchmark/lv_conf.h). Opening a path is not
+a grant. Keep the two RGB565 buffers disjoint from
 the heap. Only draw into the back buffer.
 
 In [DIRECT mode](../../../lvgl_benchmark/src/port_disp.c), only the last
 flush presents the frame. Pass the current and previous dirty areas to
-`display_present_rects()` because LVGL copies the previous changes into the
+`ulmk_screen_present_rects()` because LVGL copies the previous changes into the
 other buffer. Convert inclusive bounds to extents: `x2 - x1 + 1` and
 `y2 - y1 + 1`. An invalid area or more than 32 areas in a frame forces a
-full `display_present()` for that frame and the next. The server handles
+full update for that frame and the next. The server handles
 cache maintenance and the synchronized switch. On failure stop drawing:
 which buffer the panel is reading may be unknown.
 
 ## Test the generic DM independently
 
-`ulmk/components/ulmk_device_manager` still provides a registry for independent
-users. The [class contracts](../../../ulmk_device_classes/CMakeLists.txt) for
-[display](../../../ulmk_device_classes/include/ulmk_device_display.h),
-[input](../../../ulmk_device_classes/include/ulmk_device_input.h),
-[CAN](../../../ulmk_device_classes/include/ulmk_device_can.h),
-[PWM](../../../ulmk_device_classes/include/ulmk_device_pwm.h),
-[ADC](../../../ulmk_device_classes/include/ulmk_device_adc.h) and
-[GPIO](../../../ulmk_device_classes/include/ulmk_device_gpio.h) do not create
-or publish BSP devices.
-
 Build [silicon_device_manager](../../../silicon/silicon_device_manager/CMakeLists.txt)
-as its own root. It explicitly requests both components. Its [simulated
-servers](../../../silicon/silicon_device_manager/src/root_thread.c) implement
+as its own root. It uses the optional custom protocol and dynamic registration
+in `ulmk_userspace_drivers/manager/`. Its
+[simulated servers](../../../silicon/silicon_device_manager/src/root_thread.c) implement
 echo, display and input. The 8-byte echo fits inline; the 48-byte transfer
 exercises a memory grant. A pass does not validate physical hardware.
 

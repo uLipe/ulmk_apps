@@ -61,9 +61,9 @@ Exemplo de organização. A lista de serviços e as regiões de memória depende
 Quer mudar o número devolvido? A mudança fica aqui. Quer mudar a forma como
 o controlador envia pixels à tela? Isso cabe ao driver. O que une os dois é
 um acordo sobre o significado de cada pedido. Na Linum, [display_hello](../../../display_hello/src/root_thread.c)
-mapeia a memória compartilhada e pinta um buffer. O cliente público
-`display_present()` pede ao servidor que o exiba. A aplicação não precisa
-dos registradores do controlador nem de um cadastro de dispositivos.
+abre `/dev/screen0`, mapeia a memória compartilhada e pinta um buffer.
+O cliente SCREEN pede ao servidor que o exiba. A aplicação não precisa
+dos registradores do controlador.
 
 **Exercício.** Bastaria selecionar `ping_pong` e `display_hello` para rodar os
 dois juntos? Confira o [segundo registro](../../../display_hello/CMakeLists.txt).

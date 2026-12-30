@@ -9,19 +9,20 @@ applies to that combination, not every build of the kernel.
 
 ## Test FreeRTOS and LVGL without a board
 
-From `ulmk_apps/`, with sibling `ulmk/` and `ulmk_boards/` checkouts, the
+From `ulmk_apps/`, with sibling `ulmk/`, `ulmk_boards/` and `ulmk_userspace_drivers/` checkouts, the
 dev image available and the LVGL submodule initialized, run:
 
 ```bash
 docker run --rm -v "$PWD:/workspace/ulmk_apps:ro" \
   -v "$PWD/../ulmk_boards:/workspace/ulmk_boards:ro" \
+  -v "$PWD/../ulmk_userspace_drivers:/workspace/ulmk_userspace_drivers:ro" \
   -v "$PWD/../ulmk:/workspace/ulmk:ro" -w /workspace/ulmk_apps/tests \
   ulipe-microkernel:dev make gen_config run
 ```
 
 [FreeRTOS](../../../tests/queue.c) scripts notification wakeups and timeout
 results. The [graphics tests](../../../tests/Makefile) generate Linum resources
-from DTS and exercise panel startup and native presentation: alternating
+from DTS and exercise panel startup and presentation: alternating
 buffers, current and previous dirty areas, full-frame fallback and blanking.
 The binaries run in `/tmp` in the container. They cannot confirm physical
 cache coherency, IRQ delivery or panel output. Test the

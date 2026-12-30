@@ -10,7 +10,8 @@ interface. Keep the RTT console visible throughout.
 ## Pick one program at a time
 
 These examples target **Witte Linum**. Run the commands from `ulmk/`, with
-`ulmk_boards` and `ulmk_apps` alongside it. Follow the Linum BSP instructions
+`ulmk_boards`, `ulmk_apps` and `ulmk_userspace_drivers` alongside it.
+Each root calls `ulmk_device_manager_init(info)` once. Follow the Linum BSP instructions
 for dependencies, flashing and J-Link RTT channel 0. The commands **only build**;
 each replaces `../build/ulipe-arm-witte_linum/ulmk`. Flash the matching ELF
 before rebuilding. The observations below are checks to make on a kit, not
@@ -23,12 +24,10 @@ python3 tools/dev.py build --board ../ulmk_boards/witte_linum \
   --clean --no-components --component display_hello
 ```
 
-[display_hello](../../../display_hello/src/root_thread.c) calls
-`board_panel_init(info, BOARD_PANEL_DISPLAY)` to start the display and
-backlight without touch. The root maps SDRAM with `display_fb_base()`.
-LTDC initially scans buffer 0, so the program fills `display_fb(1u)` with
-`DISPLAY_W × DISPLAY_H` blue RGB565 pixels (`0x001F`). It calls
-`display_present(pixels)` before exiting.
+[display_hello](../../../display_hello/src/root_thread.c) selects `screen0`
+and its backlight dependency without touch. The root opens `/dev/screen0`,
+maps SDRAM and requests the back buffer. It fills that buffer with blue
+RGB565 pixels (`0x001F`) and presents the frame before exiting.
 
 Look for `display_hello: PASS` **and** a blue field. The message confirms
 successful calls, not what appeared on the panel. If mapping fails, check
@@ -42,12 +41,11 @@ python3 tools/dev.py build --board ../ulmk_boards/witte_linum \
 ```
 
 [display_touch](../../../display_touch/src/root_thread.c) selects only
-`BOARD_PANEL_TOUCH`. The display and backlight stay off. After
+`input0` and opens `/dev/input0`. The display and backlight stay off. After
 `display_touch: ready`, press and release the panel. Expect an initial
-state, then `press` and `release` only on changes. While released the
-client blocks in `touch_wait(0u, 0u)` for the next falling edge. While
-pressed it sleeps 20 ms between `touch_poll()` calls because the interrupt
-does not report release. A negative result is an error, not a release.
+state, then `press` and `release` only on changes. The client waits for
+input while released and sleeps 20 ms between samples while pressed.
+An error is not a release.
 
 ## Put both together with LVGL
 
@@ -58,7 +56,7 @@ python3 tools/dev.py build --board ../ulmk_boards/witte_linum \
 ```
 
 The [benchmark root](../../../lvgl_benchmark/src/root_thread.c) requests
-`BOARD_PANEL_DISPLAY | BOARD_PANEL_TOUCH`. It serves the clock over IPC.
+`screen0 input0`. It serves the clock over IPC.
 The rendering thread starts with a 128 KiB stack and permission to map
 SDRAM, not controller registers. It maps both buffers and the LVGL heap
 in one window before initializing LVGL.

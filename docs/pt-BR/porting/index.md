@@ -39,64 +39,52 @@ confirma o atendimento da interrupção e responde. A notificação transporta
 bits de evento, não o pedido inteiro. Se a espera do kernel já tiver a
 resolução necessária, use-a diretamente. Nenhuma das opções exige espera ativa.
 
-## Migre dos caminhos de dispositivo para IPC nativo
+## Selecione os dispositivos da imagem
 
-TC275 Lite e Witte Linum não registram mais drivers físicos no Device Manager
-(DM). Não há opção de compatibilidade. O BSP da ESP32-P4 foi retirado; os
-exemplos gráficos agora usam a Linum com SDRAM.
+Mantenha `../ulmk_userspace_drivers` ao lado de `ulmk_apps`. Ele fornece um
+único componente externo para descoberta e clientes tipados. O BSP da ESP32-P4
+foi retirado; os exemplos gráficos usam a Linum com SDRAM.
 
-1. Remova `ulmk_device_manager` e `ulmk_device_classes` do `REQUIRES` do
-   componente nativo, como em [display_hello](../../../display_hello/CMakeLists.txt).
-   Elimine o registro de `board_devices`, `ulmk_open()` e os handles `ulmk_dev_t`.
-   Inclua só cabeçalhos públicos dos serviços e drivers. Faça um build limpo
-   com o BSP correspondente. Não importe codecs privados nem HAL do fabricante.
-2. No TC275, retire o sufixo `_dm` das demos de ADC, CAN, PWM e GPIO. Chame
-   `board_services_start(info)` uma vez na raiz. A função já inicia o GPIO.
-   Inicie os controladores opcionais com `adc_init`, `can_init` ou `pwm_init`
-   e verifique `ULMK_TID_INVALID` antes de iniciar clientes. Confira o status
-   de cada operação, por exemplo `adc_read(0u, &raw)` antes de usar `raw`.
-3. Na Linum, use `board_panel_init(info, flags)` **no lugar** da inicialização
-   geral de serviços. Selecione só a cadeia necessária na tabela. Confira
-   `ULMK_OK` antes de iniciar as threads. Não repita uma partida parcial. Os
-   clientes continuam usando IPC; o MMIO fica no servidor do controlador.
+1. Declare `REQUIRES ulmk_userspace_drivers` como em
+   [display_hello](../../../display_hello/CMakeLists.txt). Defina o perfil
+   com `set_property(GLOBAL PROPERTY ULMK_DEVICES_display_hello screen0)`.
+   Os nomes correspondem a nós de `/ulmk-devices` no DTS da placa.
+2. Chame `ulmk_device_manager_init(info)` uma vez na raiz. Confira `ULMK_OK`
+   antes de iniciar as threads. Não repita uma partida parcial nem inicialize
+   o painel separadamente.
+3. Cada consumidor chama `ulmk_device_open(path, &dev)` com sua própria
+   referência. Para PURE, a consulta ao registro estático não faz IPC. Verifique
+   o retorno antes de usar o cliente tipado, que chama o endpoint real do
+   servidor. Veja `<ulmk_device.h>`, `<ulmk/screen.h>` e `<ulmk/input.h>`.
 
-| Aplicação | Flags e operações nativas |
+| Aplicação | Perfil e uso |
 |---|---|
-| [display_hello](../../../display_hello/src/root_thread.c) | `BOARD_PANEL_DISPLAY` verifica a SDRAM e inicia tela e luz de fundo por PWM. Use `display_fb_base()`, `display_fb(1u)` e `display_present()`. |
-| [display_touch](../../../display_touch/src/root_thread.c) | `BOARD_PANEL_TOUCH` inicia a cadeia DMA, I2C e toque. `touch_poll()` retorna `1` com coordenadas, `0` ao soltar ou erro negativo. Use `touch_wait` para uma borda e confira o resultado de `touch_read_xy` para ler coordenadas. |
-| [lvgl_benchmark](../../../lvgl_benchmark/src/root_thread.c) | Combine as flags em uma chamada. Dê à thread de renderização `ULMK_CAP_MAP_SHARED` e o recurso SDRAM na criação. Ela não precisa de acesso a registradores. |
+| [display_hello](../../../display_hello/src/root_thread.c) | `screen0`: abra `/dev/screen0`, mapeie a SDRAM, preencha o buffer de fundo e apresente o quadro. |
+| [display_touch](../../../display_touch/src/root_thread.c) | `input0`: leia eventos de toque em `/dev/input0` sem iniciar a tela. |
+| [lvgl_benchmark](../../../lvgl_benchmark/src/root_thread.c) | `screen0 input0`: dê à thread de renderização `ULMK_CAP_MAP_SHARED` e o recurso SDRAM na criação. Ela não precisa de acesso a registradores. |
 
 ## Confira a imagem na memória
 
-Mapeie a SDRAM uma vez com `display_fb_base()` **na thread que desenha**.
-Confira se o retorno é `NULL` antes de usar qualquer framebuffer. O mapeamento
-também cobre o [heap do LVGL](../../../lvgl_benchmark/lv_conf.h). Obter um
-endereço com `display_fb()` não concede acesso. Mantenha os dois buffers
+Mapeie a SDRAM uma vez com `ulmk_screen_map` **na thread que desenha**.
+Confira se o retorno é `ULMK_OK` antes de usar qualquer framebuffer. O mapeamento
+também cobre o [heap do LVGL](../../../lvgl_benchmark/lv_conf.h). Abrir
+um caminho não concede acesso. Mantenha os dois buffers
 RGB565 separados do heap. Desenhe só no buffer que não está em exibição.
 
 No [modo DIRECT](../../../lvgl_benchmark/src/port_disp.c), só o último envio
 apresenta o quadro. Passe as áreas alteradas do quadro atual e do anterior
-a `display_present_rects()` porque o LVGL copia as mudanças anteriores
+a `ulmk_screen_present_rects()` porque o LVGL copia as mudanças anteriores
 para o outro buffer. Converta limites inclusivos em dimensões: `x2 - x1 + 1`
 e `y2 - y1 + 1`. Uma área inválida ou mais de 32 áreas em um quadro exigem
-`display_present()` de quadro inteiro nesse quadro e no seguinte. O servidor
+atualização integral nesse quadro e no seguinte. O servidor
 cuida do cache e da troca sincronizada. Em caso de erro, pare de desenhar:
 pode não ser possível saber qual buffer o painel está lendo.
 
 ## Teste o DM genérico de forma independente
 
-`ulmk/components/ulmk_device_manager` continua oferecendo um registro para
-consumidores independentes. Os [contratos de classe](../../../ulmk_device_classes/CMakeLists.txt)
-de [vídeo](../../../ulmk_device_classes/include/ulmk_device_display.h),
-[entrada](../../../ulmk_device_classes/include/ulmk_device_input.h),
-[CAN](../../../ulmk_device_classes/include/ulmk_device_can.h),
-[PWM](../../../ulmk_device_classes/include/ulmk_device_pwm.h),
-[ADC](../../../ulmk_device_classes/include/ulmk_device_adc.h) e
-[GPIO](../../../ulmk_device_classes/include/ulmk_device_gpio.h) não criam nem
-publicam dispositivos do BSP.
-
 Compile [silicon_device_manager](../../../silicon/silicon_device_manager/CMakeLists.txt)
-como raiz de uma imagem própria. Ele exige explicitamente os dois componentes.
+como raiz de uma imagem própria. Ele usa o protocolo personalizado opcional e
+o registro dinâmico em `ulmk_userspace_drivers/manager/`.
 Seus [servidores simulados](../../../silicon/silicon_device_manager/src/root_thread.c)
 implementam eco, vídeo e entrada. O eco de 8 bytes cabe na mensagem; a
 transferência de 48 bytes exercita uma concessão de memória. A aprovação
