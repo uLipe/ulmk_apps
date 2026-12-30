@@ -1,42 +1,31 @@
 /* SPDX-License-Identifier: MIT */
-/*
- * LVGL display port — DIRECT dual-buffer via ulmk_device_manager display class.
- *
- * Paint into buffers from ulmk_disp_get_fb(); on last flush, pass dirty
- * rects via ulmk_disp_write_present() (ulmk_write) so the board adapter
- * owns cache maintenance + present.
- */
+#include <stdbool.h>
 #include <stdint.h>
 #include <lvgl.h>
-#include <ulmk_device.h>
-#include <ulmk_device_display.h>
-#include "board_config.h"
+#include <display.h>
 #include "board_console.h"
-#include "board_timer.h"
 #include "port_disp.h"
 
 #include "src/display/lv_display_private.h"
 
 #define MAX_DIRTY	32u
 
-static ulmk_dev_t *g_disp_dev;
-static uint16_t *g_fb0;
-static uint16_t *g_fb1;
-static uint32_t g_fb_bytes;
 static uint32_t g_fps_frames;
 static uint32_t g_fps_t0_ms;
 
-static struct ulmk_disp_rect g_previous[MAX_DIRTY];
-static struct ulmk_disp_rect g_present_rects[MAX_DIRTY * 2u];
+static struct display_rect g_previous[MAX_DIRTY];
+static struct display_rect g_present_rects[MAX_DIRTY * 2u];
 static uint16_t g_previous_count;
 static uint16_t g_current_count;
+static bool g_previous_full;
+static bool g_current_full;
 
 static void report_fps(void)
 {
 	uint32_t now;
 
 	g_fps_frames++;
-	now = board_timer_now_ms();
+	now = lv_tick_get();
 	if (g_fps_t0_ms == 0u) {
 		g_fps_t0_ms = now;
 		return;
@@ -49,131 +38,111 @@ static void report_fps(void)
 	}
 }
 
-static void reset_dirty(void)
-{
-	g_previous_count = 0u;
-	g_current_count = 0u;
-}
-
 static void record_dirty(const lv_area_t *area)
 {
-	if (g_current_count == MAX_DIRTY) {
+	if (g_current_full || g_current_count == MAX_DIRTY ||
+	    area->x1 < 0 || area->y1 < 0 || area->x2 < area->x1 ||
+	    area->y2 < area->y1 || area->x2 >= (int32_t)DISPLAY_W ||
+	    area->y2 >= (int32_t)DISPLAY_H) {
+		g_current_full = true;
 		return;
 	}
 
-	/* LVGL includes both endpoints; the device expects extents. */
-	g_present_rects[g_current_count++] = (struct ulmk_disp_rect){
-		.x = (int16_t)area->x1,
-		.y = (int16_t)area->y1,
-		.w = (int16_t)(area->x2 - area->x1 + 1),
-		.h = (int16_t)(area->y2 - area->y1 + 1),
+	/* LVGL includes both endpoints; the driver expects extents. */
+	g_present_rects[g_current_count++] = (struct display_rect){
+		.x = (uint16_t)area->x1,
+		.y = (uint16_t)area->y1,
+		.w = (uint16_t)(area->x2 - area->x1 + 1),
+		.h = (uint16_t)(area->y2 - area->y1 + 1),
 	};
 }
 
-static void present_frame(uint8_t *px_map)
+static int present_frame(uint8_t *px_map)
 {
 	uint16_t i;
+	int rc;
 
 	/* DIRECT also syncs the previous frame's changes into this buffer. */
-	for (i = 0u; i < g_previous_count; i++) {
-		g_present_rects[g_current_count + i] = g_previous[i];
+	if (g_current_full || g_previous_full) {
+		rc = display_present(px_map);
+	} else {
+		for (i = 0u; i < g_previous_count; i++) {
+			g_present_rects[g_current_count + i] = g_previous[i];
+		}
+		rc = display_present_rects(px_map, g_present_rects,
+					   g_current_count + g_previous_count);
 	}
-	(void)ulmk_disp_write_present(g_disp_dev, px_map,
-				      g_present_rects,
-				      g_current_count + g_previous_count);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 	report_fps();
 
-	g_previous_count = g_current_count;
-	for (i = 0u; i < g_current_count; i++) {
+	g_previous_full = g_current_full;
+	g_previous_count = g_current_full ? 0u : g_current_count;
+	for (i = 0u; i < g_previous_count; i++) {
 		g_previous[i] = g_present_rects[i];
 	}
 	g_current_count = 0u;
+	g_current_full = false;
+	return ULMK_OK;
 }
 
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
 	record_dirty(area);
-	if (lv_display_flush_is_last(disp)) {
-		present_frame(px_map);
+	if (lv_display_flush_is_last(disp) && present_frame(px_map) != ULMK_OK) {
+		/* Ownership after a failed vsync is unknown. Do not reuse either FB. */
+		board_console_puts("lvgl: present failed\r\n");
+		ulmk_thread_exit();
 	}
 	lv_display_flush_ready(disp);
 }
 
-lv_display_t *port_disp_init(ulmk_dev_t *disp_dev)
+lv_display_t *port_disp_init(void)
 {
 	lv_display_t *disp;
-	void *fb0;
-	void *fb1;
-	uint32_t w;
-	uint32_t h;
-	uint32_t stride;
-	uint32_t n_fb;
-	int rc;
 
-	if (!disp_dev) {
-		return NULL;
-	}
-	g_disp_dev = disp_dev;
-
-	rc = ulmk_disp_info(disp_dev, &w, &h, NULL, &stride, &n_fb);
-	if (rc != ULMK_OK || w == 0u || h == 0u || n_fb < 2u) {
-		return NULL;
-	}
-
-	g_fb_bytes = stride * h;
-	rc = ulmk_disp_get_fb(disp_dev, 0u, &fb0);
-	if (rc != ULMK_OK || !fb0) {
-		return NULL;
-	}
-	rc = ulmk_disp_get_fb(disp_dev, 1u, &fb1);
-	if (rc != ULMK_OK || !fb1) {
-		return NULL;
-	}
-
-	g_fb0 = (uint16_t *)fb0;
-	g_fb1 = (uint16_t *)fb1;
-	lv_memzero(g_fb0, g_fb_bytes);
-	lv_memzero(g_fb1, g_fb_bytes);
-	(void)ulmk_disp_write_present(disp_dev, g_fb1, NULL, 0u);
-
-	reset_dirty();
-
-	disp = lv_display_create((int32_t)w, (int32_t)h);
+	disp = lv_display_create(DISPLAY_W, DISPLAY_H);
 	if (!disp) {
 		return NULL;
 	}
 
 	lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
 	lv_display_set_flush_cb(disp, flush_cb);
-	lv_display_set_buffers(disp, g_fb0, g_fb1, g_fb_bytes,
-			       LV_DISPLAY_RENDER_MODE_DIRECT);
-	board_console_printf("lvgl DIRECT %ux%u via /dev/disp0\r\n",
-			     (unsigned)w, (unsigned)h);
+	if (port_disp_blank() != ULMK_OK) {
+		return NULL;
+	}
+	board_console_printf("lvgl DIRECT %ux%u\r\n", DISPLAY_W, DISPLAY_H);
 	return disp;
 }
 
-void port_disp_blank(void)
+int port_disp_blank(void)
 {
 	lv_display_t *disp = lv_display_get_default();
+	uint16_t *back;
+	uint16_t *next;
+	int rc;
 
-	if (g_fb0) {
-		lv_memzero(g_fb0, g_fb_bytes);
+	back = display_write(0u, 0u, DISPLAY_W, DISPLAY_H);
+	if (!disp || !back) {
+		return ULMK_EINVAL;
 	}
-	if (g_fb1) {
-		lv_memzero(g_fb1, g_fb_bytes);
+	next = display_fb(back == display_fb(0u) ? 1u : 0u);
+	lv_memzero(back, DISPLAY_FB_BYTES);
+	rc = display_present(back);
+	if (rc != ULMK_OK) {
+		return rc;
 	}
+	lv_memzero(next, DISPLAY_FB_BYTES);
+	lv_ll_clear(&disp->sync_areas);
+	disp->inv_p = 0;
+	lv_display_set_buffers(disp, next, back, DISPLAY_FB_BYTES,
+			       LV_DISPLAY_RENDER_MODE_DIRECT);
 
-	if (disp) {
-		lv_ll_clear(&disp->sync_areas);
-		disp->inv_p = 0;
-		if (g_fb0 && g_fb1) {
-			lv_display_set_buffers(disp, g_fb0, g_fb1, g_fb_bytes,
-					       LV_DISPLAY_RENDER_MODE_DIRECT);
-		}
-	}
-
-	reset_dirty();
-	if (g_disp_dev && g_fb1) {
-		(void)ulmk_disp_write_present(g_disp_dev, g_fb1, NULL, 0u);
-	}
+	/* The first draw target was cleared in full after the swap. */
+	g_previous_full = true;
+	g_current_full = false;
+	g_previous_count = 0u;
+	g_current_count = 0u;
+	return ULMK_OK;
 }

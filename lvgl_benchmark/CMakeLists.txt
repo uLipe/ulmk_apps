@@ -1,25 +1,14 @@
-# LVGL benchmark — board-agnostic via ulmk_device_manager display/input.
 set(_LVGL_DIR "${CMAKE_CURRENT_LIST_DIR}/../deps/lvgl")
-
-set(_LVGL_BENCH_SRCS
-	src/root_thread.c
-	src/app_benchmark.c
-	src/port_disp.c
-	src/port_indev.c
-	src/port_tick.c
-)
-# PSRAM scanout stress is ESP32-P4 only.
-if("${ULMK_CHIP_DIR}" MATCHES "esp32p4")
-	list(APPEND _LVGL_BENCH_SRCS src/psram_stress.c)
-endif()
 
 ulmk_component_register(
 	NAME lvgl_benchmark
 	ENABLED OFF
-	SOURCES ${_LVGL_BENCH_SRCS}
-	REQUIRES
-		ulmk_device_manager
-		ulmk_device_classes
+	SOURCES
+		src/root_thread.c
+		src/app_benchmark.c
+		src/port_disp.c
+		src/port_indev.c
+		src/port_tick.c
 	ROOT_THREAD
 )
 
@@ -72,14 +61,9 @@ foreach(_tgt ulmk_lvgl ulmk_lvgl_demos)
 		LV_CONF_INCLUDE_SIMPLE
 		LV_LVGL_H_INCLUDE_SIMPLE
 	)
-	if(DEFINED ULMK_BOARD_CFLAGS)
-		set(_lvgl_cflags "${ULMK_BOARD_CFLAGS}")
-		list(REMOVE_ITEM _lvgl_cflags "-DESP_PLATFORM")
-		target_compile_options(${_tgt} PRIVATE ${_lvgl_cflags})
-	endif()
 	target_compile_options(${_tgt} PRIVATE
+		${ULMK_BOARD_CFLAGS}
 		-Ofast
-		-UESP_PLATFORM
 		-Wno-unused-parameter
 		-Wno-empty-body
 		-Wno-missing-field-initializers
@@ -93,16 +77,12 @@ target_include_directories(ulmk_comp_lvgl_benchmark PRIVATE
 	"${_LVGL_DIR}"
 	"${_LVGL_DIR}/demos"
 	"${CMAKE_CURRENT_LIST_DIR}"
-	"${CMAKE_SOURCE_DIR}/components/ulmk_device_manager/include"
 )
 target_compile_definitions(ulmk_comp_lvgl_benchmark PRIVATE
 	LV_CONF_INCLUDE_SIMPLE
 	LV_LVGL_H_INCLUDE_SIMPLE
 )
-target_compile_options(ulmk_comp_lvgl_benchmark PRIVATE
-	-Ofast
-	-UESP_PLATFORM
-)
+target_compile_options(ulmk_comp_lvgl_benchmark PRIVATE -Ofast)
 target_link_libraries(ulmk_comp_lvgl_benchmark PUBLIC
 	ulmk_lvgl
 	ulmk_lvgl_demos

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
-#include <ulmk_device.h>
 #include <lvgl.h>
 #include <demos/lv_demos.h>
 #include "board_config.h"
@@ -10,11 +9,6 @@
 #include "port_tick.h"
 #include "port_disp.h"
 #include "port_indev.h"
-#if defined(ULMK_BOARD_PSRAM_BASE)
-#include "psram_stress.h"
-#endif
-
-void app_benchmark_run(ulmk_dev_t *disp_dev, ulmk_dev_t *input_dev);
 
 #ifndef ULMK_BANNER_VERSION
 #define ULMK_BANNER_VERSION	"0.3.0"
@@ -266,7 +260,10 @@ static void bench_end_cb(const lv_demo_benchmark_summary_t *summary)
 static void bench_start(lv_display_t *disp)
 {
 	/* Wipe splash leftovers once; LVGL sync_areas keep dual-FB coherent. */
-	port_disp_blank();
+	if (port_disp_blank() != ULMK_OK) {
+		board_console_puts("lvgl: blank failed\r\n");
+		ulmk_thread_exit();
+	}
 	lv_obj_invalidate(lv_display_get_screen_active(disp));
 
 	lv_sysmon_show_performance(disp);
@@ -276,21 +273,19 @@ static void bench_start(lv_display_t *disp)
 	lv_demo_benchmark();
 }
 
-void app_benchmark_run(ulmk_dev_t *disp_dev, ulmk_dev_t *input_dev)
+void app_benchmark_run(void)
 {
 	lv_display_t *disp;
 	uint32_t ms;
 	lv_mem_monitor_t mon;
 
-	if (!disp_dev || !input_dev) {
-		board_console_puts("lvgl: missing devices\r\n");
-		ulmk_thread_exit();
-	}
 #if LV_MEM_ADR != 0
 	_Static_assert(LV_MEM_ADR == ULMK_BOARD_LVGL_HEAP_ADDR,
 		       "lv_conf.h LV_MEM_ADR != board_config heap");
 	_Static_assert(LV_MEM_SIZE == ULMK_BOARD_LVGL_HEAP_SIZE,
 		       "lv_conf.h LV_MEM_SIZE != board_config heap");
+	_Static_assert(ULMK_BOARD_LVGL_HEAP_OFF + LV_MEM_SIZE <= ULMK_BOARD_SDRAM_SIZE,
+		       "LVGL heap exceeds mapped SDRAM");
 #endif
 	board_console_printf("lvgl mem pool %uKiB @ %08x\r\n",
 			     (unsigned)(ULMK_BOARD_LVGL_HEAP_SIZE / 1024u),
@@ -301,25 +296,16 @@ void app_benchmark_run(ulmk_dev_t *disp_dev, ulmk_dev_t *input_dev)
 	board_console_puts("lvgl init ok\r\n");
 	port_tick_init();
 
-	disp = port_disp_init(disp_dev);
+	disp = port_disp_init();
 	if (!disp) {
 		board_console_puts("lvgl: display port failed\r\n");
 		ulmk_thread_exit();
 	}
 
-#if defined(ULMK_BOARD_PSRAM_BASE)
-	/*
-	 * Display is already streaming from PSRAM via DW_GDMA.  Stress the
-	 * free region next to the LVGL heap before any tlsf traffic so a
-	 * bus/timing bug cannot be mistaken for an LVGL logic bug.
-	 */
-	if (psram_stress_under_scanout() != 0) {
-		board_console_puts("lvgl: aborting - PSRAM unreliable\r\n");
+	if (!port_indev_init(disp)) {
+		board_console_puts("lvgl: input port failed\r\n");
 		ulmk_thread_exit();
 	}
-#endif
-
-	(void)port_indev_init(input_dev, disp);
 
 	lv_mem_monitor(&mon);
 	board_console_printf("lvgl heap total=%u free=%u\r\n",
