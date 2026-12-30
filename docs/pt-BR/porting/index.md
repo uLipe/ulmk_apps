@@ -11,14 +11,14 @@ O acordo vale para o código-fonte; recompile para cada alvo.
 ## Garanta a saída de texto e a temporização
 
 Comece com [silicon_baseline](../../../silicon/silicon_baseline/src/root_thread.c).
-Ele chama `board_console_start(info)` diretamente, cria uma thread de usuário
+Ele inicia o perfil `console` com `ulmk_device_manager_init(info)`, cria uma thread de usuário
 e imprime uma saudação seguida de `SILICON_BASELINE: PASS`. Não depende do
 temporizador da placa. Quando isso funcionar, use a [root do ping_pong](../../../ping_pong/src/root_thread.c)
 para verificar a inicialização dos dois serviços juntos.
 
 | Necessidade da aplicação | O que o BSP deve fornecer |
 | --- | --- |
-| Iniciar os serviços pela root | `board_services_init(info)` prepara o console e a temporização antes de os clientes rodarem. |
+| Iniciar os serviços pela root | `ping_pong` usa `board_services_init(info)`. Imagens com perfil de dispositivos usam `ulmk_device_manager_init(info)` no lugar dela. |
 | Imprimir | `board_console_puts` e `board_console_putc` enviam texto ao servidor de console. O LVGL e a malha de IPC também usam `board_console_printf`. |
 | Esperar | `board_timer_start(info)` prepara o relógio; `board_timer_sleep_us(us)` bloqueia quem chamou. A unidade do argumento não garante resolução de microssegundos. |
 | Medir um intervalo | `board_timer_now_ticks()` lê um contador contínuo; `board_timer_ticks_to_ns(delta)` converte a diferença com base na frequência desse contador. |
@@ -42,8 +42,10 @@ resolução necessária, use-a diretamente. Nenhuma das opções exige espera at
 ## Selecione os dispositivos da imagem
 
 Mantenha `../ulmk_userspace_drivers` ao lado de `ulmk_apps`. Ele fornece um
-único componente externo para descoberta e clientes tipados. O BSP da ESP32-P4
-foi retirado; os exemplos gráficos usam a Linum com SDRAM.
+único componente externo para descoberta, clientes tipados e servidores.
+Os testes de silício selecionam `base`, exceto `silicon_baseline` e
+`silicon_irq_stress`, que selecionam `console` para deixar o temporizador livre.
+O BSP da ESP32-P4 foi retirado; os exemplos gráficos usam a Linum com SDRAM.
 
 1. Declare `REQUIRES ulmk_userspace_drivers` como em
    [display_hello](../../../display_hello/CMakeLists.txt). Defina o perfil

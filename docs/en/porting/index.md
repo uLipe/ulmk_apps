@@ -11,14 +11,14 @@ It is a source-level agreement; rebuild for each target.
 ## Establish output and time
 
 Start with [silicon_baseline](../../../silicon/silicon_baseline/src/root_thread.c).
-It calls `board_console_start(info)` directly, creates a user thread and
+It starts the `console` profile with `ulmk_device_manager_init(info)`, creates a user thread and
 prints a greeting followed by `SILICON_BASELINE: PASS`. It does not need
 the board timer. Once this works, use [the ping_pong root](../../../ping_pong/src/root_thread.c)
 to exercise the combined startup path.
 
 | Application need | What the BSP must supply |
 | --- | --- |
-| Start services from the root | `board_services_init(info)` prepares console and time before clients run. |
+| Start services from the root | `ping_pong` uses `board_services_init(info)`. Device profiles use `ulmk_device_manager_init(info)` instead. |
 | Print | `board_console_puts` and `board_console_putc` send output to the console server. LVGL and the IPC mesh also use `board_console_printf`. |
 | Wait | `board_timer_start(info)` prepares timekeeping; `board_timer_sleep_us(us)` blocks the caller. The unit of the argument does not guarantee microsecond resolution. |
 | Measure an interval | `board_timer_now_ticks()` reads a running counter; `board_timer_ticks_to_ns(delta)` converts a difference using its frequency. |
@@ -41,7 +41,9 @@ resolution, use it directly. Neither design needs a spin delay.
 ## Select devices for the image
 
 Keep `../ulmk_userspace_drivers` alongside `ulmk_apps`. It supplies one
-external component for discovery and typed clients. The ESP32-P4 BSP was
+external component for discovery, typed clients and servers. Silicon tests
+select `base` except `silicon_baseline` and `silicon_irq_stress`, which
+select `console` to leave the timer free. The ESP32-P4 BSP was
 retired; the graphics examples target Linum with SDRAM.
 
 1. Declare `REQUIRES ulmk_userspace_drivers` as in
