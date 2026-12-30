@@ -23,13 +23,12 @@
 #include <stddef.h>
 #include <ulmk/microkernel.h>
 #include <ulmk/linker.h>
+#include <ulmk_device.h>
 #include <board_config.h>
 
-ulmk_tid_t board_console_start(const ulmk_boot_info_t *info);
 void board_services_init(const ulmk_boot_info_t *info);
 void board_console_putc(char c);
 void board_console_puts(const char *s);
-ulmk_tid_t pinmux_init(uint8_t cpu);
 void ulmk_board_hil_mark(uint32_t n);
 
 #define IRQ_BIT_IDX	0u
@@ -450,18 +449,14 @@ static void run_bind_exhaust(void)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	ulmk_tid_t tid;
-
 	ulmk_board_hil_mark(1u);
 #if defined(IRQ_STRESS_CLINT)
-	(void)tid;
 	board_services_init(info);
 #else
 	/* Console only — board_timer would own STM0 CMP0/SR0. */
-	tid = pinmux_init(0u);
-	if (tid == ULMK_TID_INVALID)
-		ulmk_board_hil_mark(0x70u);
-	(void)board_console_start(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 #endif
 	ulmk_board_hil_mark(3u);
 	board_console_puts("SILICON_IRQ_STRESS: begin\n");

@@ -3,13 +3,13 @@
  * silicon_baseline — minimal TC275 HIL root thread (console + hello only).
  *
  * Skips board_timer and ping_pong so silicon bring-up can validate:
- *   ulmk_root_thread → board_console_start → hello IPC print
+ *   ulmk_root_thread → console profile → hello IPC print
  */
 
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 
-ulmk_tid_t board_console_start(const ulmk_boot_info_t *info);
 void board_console_puts(const char *s);
 void ulmk_board_hil_mark(uint32_t n);
 
@@ -29,8 +29,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	ulmk_tid_t         tid;
 
 	ulmk_board_hil_mark(1u);
-	tid = board_console_start(info);
-	if (tid == ULMK_TID_INVALID || (int32_t)tid == ULMK_EPERM) {
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
 		ulmk_board_hil_mark(0xDEADu);
 		ulmk_thread_exit();
 	}

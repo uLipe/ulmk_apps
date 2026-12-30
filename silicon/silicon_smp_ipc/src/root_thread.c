@@ -4,9 +4,9 @@
 #include <stdint.h>
 #include <ulmk/linker.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include <board_config.h>
 #include <board_console.h>
-#include <board_services.h>
 #include <board_timer.h>
 
 #define NCPU		ULMK_ARCH_NUM_CPU
@@ -289,7 +289,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	uint32_t cpu;
 	uint32_t active;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	board_console_printf("SILICON_SMP_IPC: begin cpus=%u hz=%u warmup=%u\n",
 			     (uint32_t)NCPU, ULMK_BOARD_FSTM_HZ, WARMUP);
 	if (!setup()) {

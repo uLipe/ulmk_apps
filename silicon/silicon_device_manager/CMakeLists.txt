@@ -7,6 +7,7 @@ ulmk_component_register(
 		ulmk_userspace_drivers
 	ROOT_THREAD
 )
+set_property(GLOBAL PROPERTY ULMK_DEVICES_silicon_device_manager base)
 
 # The custom display and pointer fixtures are not the PURE class protocols.
 if(TARGET ulmk_comp_silicon_device_manager)

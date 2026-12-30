@@ -13,7 +13,6 @@
 #include <ulmk_device_display.h>
 #include <ulmk_device_input.h>
 
-void board_services_init(const ulmk_boot_info_t *info);
 void board_console_puts(const char *s);
 void board_console_putc(char c);
 
@@ -448,7 +447,9 @@ static void test_input(void)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	board_console_puts("silicon_device_manager: start\n");
 	g_pass = 0;
 	g_fail = 0;

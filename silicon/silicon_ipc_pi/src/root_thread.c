@@ -7,9 +7,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include <ulmk/linker.h>
 
-void board_services_init(const ulmk_boot_info_t *info);
 void board_console_putc(char c);
 void board_console_puts(const char *s);
 void ulmk_board_hil_mark(uint32_t n);
@@ -114,7 +114,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	int        prio;
 
 	ulmk_board_hil_mark(1u);
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	ulmk_board_hil_mark(3u);
 
 	board_console_puts("SILICON_IPC_PI: begin\n");
