@@ -20,7 +20,9 @@ void board_timer_sleep_us(uint32_t us);
 #define PONG_PRIO		8u
 #define PING_STACK		1024u
 #define PONG_STACK		1024u
+/* doc:start period */
 #define PING_PERIOD_US		1000000u
+/* doc:end period */
 
 static ULMK_PRIVATE ulmk_ep_t g_ep;
 static ULMK_PRIVATE int g_init_attempted;
@@ -40,6 +42,7 @@ static void print_round(uint32_t round)
 	board_console_putc('\n');
 }
 
+/* doc:start exchange */
 static void pong_entry(void *arg)
 {
 	ulmk_msg_t msg;
@@ -77,6 +80,7 @@ static void ping_entry(void *arg)
 		board_timer_sleep_us(PING_PERIOD_US);
 	}
 }
+/* doc:end exchange */
 
 ulmk_tid_t ping_pong_init(const ulmk_boot_info_t *info)
 {
@@ -85,6 +89,7 @@ ulmk_tid_t ping_pong_init(const ulmk_boot_info_t *info)
 
 	(void)info;
 
+	/* doc:start endpoint */
 	if (g_init_attempted) {
 		return ULMK_TID_INVALID;
 	}
@@ -94,6 +99,7 @@ ulmk_tid_t ping_pong_init(const ulmk_boot_info_t *info)
 	if (g_ep == ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
 	}
+	/* doc:end endpoint */
 
 	attr.name       = "pong";
 	attr.entry      = pong_entry;

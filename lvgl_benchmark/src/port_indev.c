@@ -5,6 +5,7 @@
 #include "board_console.h"
 #include "port_indev.h"
 
+/* doc:start pointer */
 static ulmk_input_t input;
 
 static void indev_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
@@ -37,6 +38,7 @@ static void indev_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 	data->point = point;
 	data->state = state;
 }
+/* doc:end pointer */
 
 lv_indev_t *port_indev_init(lv_display_t *disp)
 {

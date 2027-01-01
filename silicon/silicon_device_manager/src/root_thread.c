@@ -332,6 +332,7 @@ static int map_ok(const void *p)
 	return (intptr_t)u > 0;
 }
 
+/* doc:start echo */
 static void test_echo(void)
 {
 	ulmk_dev_t dev;
@@ -384,6 +385,7 @@ static void test_echo(void)
 	CHECK("close", ulmk_close(&dev) == ULMK_OK);
 	CHECK("unregister", ulmk_dev_unregister(ECHO_PATH) == ULMK_OK);
 }
+/* doc:end echo */
 
 static void test_display(void)
 {

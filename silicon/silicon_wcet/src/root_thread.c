@@ -94,6 +94,7 @@ static void put_u32(uint32_t v)
 		board_console_putc(buf[i]);
 }
 
+/* doc:start tolerance */
 static int o1_ok(uint32_t mn, uint32_t avg, uint32_t mx)
 {
 	uint32_t slack;
@@ -109,6 +110,7 @@ static int o1_ok(uint32_t mn, uint32_t avg, uint32_t mx)
 		return 0;
 	return 1;
 }
+/* doc:end tolerance */
 
 static void emit_row(const char *name, uint32_t mn, uint32_t avg, uint32_t mx,
 		     uint32_t blk_avg, int ok)

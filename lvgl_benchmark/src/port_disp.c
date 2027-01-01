@@ -89,6 +89,7 @@ static int present_frame(uint8_t *px_map)
 	return ULMK_OK;
 }
 
+/* doc:start flush */
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
 	record_dirty(area);
@@ -99,13 +100,16 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 	}
 	lv_display_flush_ready(disp);
 }
+/* doc:end flush */
 
+/* doc:start map */
 int port_disp_map(void)
 {
 	int rc = ulmk_device_open("/dev/screen0", &screen);
 
 	return rc == ULMK_OK ? ulmk_screen_map(&screen, &buffers) : rc;
 }
+/* doc:end map */
 
 lv_display_t *port_disp_init(void)
 {

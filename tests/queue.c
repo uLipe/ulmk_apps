@@ -108,6 +108,7 @@ static void test_full(void)
 	assert(!*expected);
 }
 
+/* doc:start binary */
 static void test_binary_semaphore(void)
 {
 	sem = xSemaphoreCreateBinary();
@@ -124,6 +125,7 @@ static void test_binary_semaphore(void)
 	vSemaphoreDelete(sem);
 	assert(xSemaphoreTake(sem, 0) == pdFALSE);
 }
+/* doc:end binary */
 
 static void test_overwrite(void)
 {

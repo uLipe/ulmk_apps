@@ -13,6 +13,7 @@
  */
 #define LVGL_BENCH_STACK	(128u * 1024u)
 
+/* doc:start draw */
 static void lvgl_bench_thread(void *arg)
 {
 	(void)arg;
@@ -25,6 +26,7 @@ static void lvgl_bench_thread(void *arg)
 	app_benchmark_run();
 	ulmk_thread_exit();
 }
+/* doc:end draw */
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
@@ -40,6 +42,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		ulmk_thread_exit();
 	}
 
+	/* doc:start spawn */
 	attr = (ulmk_thread_attr_t){
 		.name = "lvgl_bench",
 		.entry = lvgl_bench_thread,
@@ -56,6 +59,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		board_console_puts("lvgl_bench spawn failed\r\n");
 		ulmk_thread_exit();
 	}
+	/* doc:end spawn */
 	board_console_puts("lvgl_bench spawned\r\n");
 	port_tick_serve();
 	ulmk_thread_exit();
