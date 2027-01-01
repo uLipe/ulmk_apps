@@ -14,10 +14,29 @@ This exchange of messages is a form of interprocess communication, or **IPC**.
 
 ## Start with the first thread
 
-Open [the entire startup routine](../../../ping_pong/src/root_thread.c).
 There is no application `main()`. The microkernel starts one privileged
 userspace thread at `ulmk_root_thread(info)`. The argument describes the
 system at boot. Read the three calls in order:
+
+<!-- example: ping_pong/src/root_thread.c -->
+```c
+/* SPDX-License-Identifier: MIT */
+/*
+ * Root thread — ulmk_apps/ping_pong standalone IPC demo.
+ */
+
+#include <ulmk/microkernel.h>
+#include <ping_pong.h>
+
+void board_services_init(const ulmk_boot_info_t *info);
+
+void ulmk_root_thread(const ulmk_boot_info_t *info)
+{
+	board_services_init(info);
+	ping_pong_init(info);
+	ulmk_thread_exit();
+}
+```
 
 1. `board_services_init(info)` makes output and timed waits available.
 2. `ping_pong_init(info)` creates the place where requests meet their
@@ -32,16 +51,15 @@ application logic need not carry the same permissions.
 
 ## Choose what goes into the executable
 
-The [top-level build file](../../../CMakeLists.txt) discovers directories
+The top-level build discovers directories
 with their own `CMakeLists.txt`. Discovery makes a **component** available;
 it does not select it. The kernel build links the chosen components into a
 single executable file (ELF). Select one application with `ROOT_THREAD` per
 image. Libraries can accompany it without providing another entry point.
 
-Compare [ping_pong](../../../ping_pong/CMakeLists.txt) with
-[freertos](../../../freertos/CMakeLists.txt). The former supplies a program;
+Compare `ping_pong` with `freertos`. The former supplies a program;
 the latter lets a program use familiar task and queue calls. The
-[silicon collection](../../../silicon/CMakeLists.txt) goes one level deeper:
+`silicon` collection goes one level deeper:
 each child is a separate program that checks one aspect of the system.
 
 ## System map
@@ -56,14 +74,22 @@ An example layout. The services and memory regions depend on the configuration.
 
 Changing the number in the reply belongs here. Changing how a display
 controller sends pixels belongs in its driver. Between them is an agreement
-on what a request means. On Linum, [display_hello](../../../display_hello/src/root_thread.c)
+on what a request means. For example, `display_hello`
 opens `/dev/screen0`, maps shared memory and paints a buffer. The SCREEN
 client asks the display server to present it. The application never needs
-the controller registers.
+the controller registers. For touch, the INPUT client supplies events.
+Both clients come from `ulmk_userspace_drivers`; the board supplies the
+hardware-specific implementation.
 
 **Exercise.** Could `ping_pong` and `display_hello` run together just by
-selecting both? Check the [second registration](../../../display_hello/CMakeLists.txt).
+selecting both? Each registration sets `ROOT_THREAD`.
 Both claim startup. To combine their behavior, one root must start the work
 of both; adding a library does not have this conflict.
 
 Next: [Run the first round](../getting-started/index.md).
+
+## Reference
+
+- [Startup](../../../ping_pong/src/root_thread.c) · [Discovery](../../../CMakeLists.txt) · [Silicon collection](../../../silicon/CMakeLists.txt)
+- [Ping registration](../../../ping_pong/CMakeLists.txt) · [FreeRTOS library](../../../freertos/CMakeLists.txt)
+- [Screen registration](../../../display_hello/CMakeLists.txt) · [Screen client application](../../../display_hello/src/root_thread.c)

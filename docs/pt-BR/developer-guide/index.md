@@ -8,12 +8,23 @@ um conta as chamadas e o outro viaja na mensagem.
 
 ## Dê às threads um ponto de encontro
 
-Comece pelo fim de [ping_pong.c](../../../ping_pong/src/ping_pong.c).
-A [função pública de inicialização](../../../ping_pong/include/ping_pong.h)
-cria `g_ep` com `ulmk_ep_create()` antes de iniciar Pong e depois Ping.
-Ambos usam `ULMK_PRIV_USER` e pilhas de 1.024 bytes. Pong tem prioridade 8
-e Ping, 11. Quanto menor o número, maior a prioridade. O que mantém os dois
+`ping_pong_init` cria `g_ep` antes de iniciar Pong e depois Ping. Ambos
+usam `ULMK_PRIV_USER` e pilhas de 1.024 bytes. Pong tem prioridade 8 e
+Ping, 11. Quanto menor o número, maior a prioridade. O que mantém os dois
 em sincronia é a troca de pedidos e respostas, não a prioridade.
+
+<!-- example: ping_pong/src/ping_pong.c#endpoint -->
+```c
+	if (g_init_attempted) {
+		return ULMK_TID_INVALID;
+	}
+	g_init_attempted = 1;
+
+	g_ep = ulmk_ep_create();
+	if (g_ep == ULMK_EP_INVALID) {
+		return ULMK_TID_INVALID;
+	}
+```
 
 `ULMK_PRIVATE` coloca `g_ep` e a variável que evita uma segunda inicialização
 no domínio de memória do componente. Essa variável registra a tentativa,
@@ -21,14 +32,54 @@ não o sucesso da inicialização. Privado do componente
 não significa exclusivo de uma thread. As duas precisam do identificador
 do endpoint, mas cada uma pode guardar sua mensagem na própria pilha.
 Passar um identificador também não substitui uma autorização quando ela é
-necessária. Veja como os [servidores em várias CPUs](../../../silicon/silicon_smp_ipc/src/root_thread.c)
-criam endpoints e autorizam os clientes com `ulmk_ep_grant()`.
+necessária. Um servidor em várias CPUs usa `ulmk_ep_grant()` para isso.
 
 ## Acompanhe a primeira troca
 
 ![Ping espera, chama Pong e fica bloqueado; Pong recebe, espera e responde, liberando Ping para imprimir](../../assets/diagrams/ping-pong.pt-BR.png)
 
 [Fonte Draw.io](../../assets/diagrams/ping-pong.pt-BR.drawio)
+
+<!-- example: ping_pong/src/ping_pong.c#exchange -->
+```c
+static void pong_entry(void *arg)
+{
+	ulmk_msg_t msg;
+	ulmk_msg_t reply;
+	ulmk_tid_t sender;
+
+	(void)arg;
+
+	for (;;) {
+		ulmk_ep_recv(g_ep, &msg, &sender);
+
+		board_timer_sleep_us(PING_PERIOD_US);
+
+		reply.label = PING_PONG_LABEL;
+		reply.words[0] = msg.words[0];
+		ulmk_ep_reply(sender, &reply);
+	}
+}
+
+static void ping_entry(void *arg)
+{
+	ulmk_msg_t msg;
+	uint32_t seq = 0u;
+
+	(void)arg;
+
+	for (;;) {
+		board_timer_sleep_us(PING_PERIOD_US);
+		msg.label = PING_PONG_LABEL;
+		msg.words[0] = seq++;
+		ulmk_ep_call(g_ep, &msg);
+
+		/* Count iterations, not the zero-based sequence echoed by Pong. */
+		print_round(seq);
+		board_timer_sleep_us(PING_PERIOD_US);
+	}
+}
+```
 
 1. `pong_entry` espera em `ulmk_ep_recv(g_ep, &msg, &sender)`. Quando a
    recepção dá certo, entrega o pedido e o identificador da thread que o fez.
@@ -81,17 +132,30 @@ agrupa os vencimentos por tick. Ao vencer o prazo, a thread volta a ficar
 pronta. O escalonador decide quando ela vai executar. Esse caminho dispensa
 um servidor dedicado de temporização.
 
-Compare com o [laço do LVGL](../../../lvgl_benchmark/src/app_benchmark.c):
-`lv_timer_handler()` executa o trabalho pendente e sugere a próxima espera.
-Zero manda repetir logo; sem temporizador pendente ou com espera acima de
-10 ms, a thread dorme 5 ms. A [função do relógio](../../../lvgl_benchmark/src/port_tick.c)
-pede à raiz o tempo em milissegundos por IPC. Só a raiz lê TIM2. O serviço
-precisa amostrar o contador de 32 bits antes de cada volta completa (cerca
-de 17,9 segundos a 240 MHz). Consultar o relógio não é dormir.
+Compare com o laço do LVGL: `lv_timer_handler()` executa o trabalho pendente
+e sugere a próxima espera. Zero manda repetir logo; sem temporizador
+pendente ou com espera acima de 10 ms, a thread dorme 5 ms. O callback do
+relógio pede à raiz o tempo em milissegundos por IPC. Só a raiz lê TIM2. O
+serviço precisa amostrar o contador de 32 bits antes de cada volta completa
+(cerca de 17,9 segundos a 240 MHz). Consultar o relógio não é dormir.
 
 ## Defina a entrada do seu componente
 
-Use o [registro do exemplo](../../../ping_pong/CMakeLists.txt) como modelo.
+Use este registro como modelo:
+
+<!-- example: ping_pong/CMakeLists.txt -->
+```cmake
+ulmk_component_register(
+    NAME         ping_pong
+    ENABLED      OFF
+    SOURCES
+        src/root_thread.c
+        src/ping_pong.c
+    INCLUDE_DIRS include
+    ROOT_THREAD
+)
+```
+
 Crie um diretório com `CMakeLists.txt` próprio, um `NAME` exclusivo,
 `ENABLED OFF`, `SOURCES` e, se preciso, `INCLUDE_DIRS` ou `REQUIRES`. Use
 `ROOT_THREAD` apenas se o componente fornecer `ulmk_root_thread`. Nessa
@@ -105,3 +169,10 @@ Para reaproveitar uma aplicação baseada em tarefas, veja antes a
 [camada de compatibilidade com FreeRTOS](../../../freertos/README.pt-BR.md).
 
 A seguir: [Forneça os serviços que a aplicação espera](../porting/index.md).
+
+## Referência
+
+- [Ping e Pong](../../../ping_pong/src/ping_pong.c) · [Inicializador](../../../ping_pong/include/ping_pong.h) · [Registro](../../../ping_pong/CMakeLists.txt)
+- [Servidores SMP de IPC](../../../silicon/silicon_smp_ipc/src/root_thread.c)
+- [Cenas do LVGL](../../../lvgl_benchmark/src/app_benchmark.c) · [Relógio](../../../lvgl_benchmark/src/port_tick.c)
+

@@ -35,7 +35,7 @@ python3 tools/dev.py build qemu --board boards/qemu_tc3xx
 ```
 
 The first command clears the selected target's build directory, ignores
-the saved component selection and chooses [one application](../../../ping_pong/CMakeLists.txt).
+the saved component selection and chooses only `ping_pong`.
 Wait for `Build OK`. The host file is `../build/ulipe-tricore-qemu_tc3xx/ulmk`.
 The second command runs that executable. With an existing ELF, `build qemu`
 can skip compilation entirely, even if you edited a source file.
@@ -59,7 +59,7 @@ There is no final `PASS` line.
 
 ## Explain the pause
 
-In [ping_entry and pong_entry](../../../ping_pong/src/ping_pong.c), each
+In `ping_entry` and `pong_entry`, each
 wait requests one second. Ping waits before asking, then Pong waits before
 answering. Ping prints after the call returns. That accounts for two waits
 before the first line. Ping also waits **after** printing, before going back
@@ -68,7 +68,14 @@ These are requested delays in the guest, not a stopwatch reading on the host.
 
 ## Make one prediction and one edit
 
-In the same source, replace `1000000u` in `PING_PERIOD_US` with `250000u`.
+In `../ulmk_apps/ping_pong/src/ping_pong.c`, find the period in microseconds:
+
+<!-- example: ping_pong/src/ping_pong.c#period -->
+```c
+#define PING_PERIOD_US		1000000u
+```
+
+Replace `1000000u` with `250000u`.
 What should change? Repeat **both** commands above. The first line now
 follows about 500 ms of requested sleep and later lines are separated by
 about 750 ms of sleep. The numbers should still start at 1. Restore the
@@ -79,3 +86,7 @@ the last successful build. If you see just one round, allow for all three
 waits before diagnosing a hang.
 
 Next: [Choose a graphical example](../user-guide/index.md).
+
+## Reference
+
+[Component registration](../../../ping_pong/CMakeLists.txt) · [Period and workers](../../../ping_pong/src/ping_pong.c)

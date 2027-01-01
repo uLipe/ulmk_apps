@@ -8,26 +8,77 @@ one counts calls and the other travels in a message.
 
 ## Give both threads a meeting place
 
-Start at the bottom of [ping_pong.c](../../../ping_pong/src/ping_pong.c).
-The [public initializer](../../../ping_pong/include/ping_pong.h) creates
-`g_ep` with `ulmk_ep_create()` before starting Pong, then Ping. Both use
+`ping_pong_init` creates `g_ep` before starting Pong, then Ping. Both use
 `ULMK_PRIV_USER` and 1,024-byte stacks. Pong has priority 8, Ping 11;
 smaller numbers have higher priority. What keeps them in step is the
 request and reply, not their priorities.
+
+<!-- example: ping_pong/src/ping_pong.c#endpoint -->
+```c
+	if (g_init_attempted) {
+		return ULMK_TID_INVALID;
+	}
+	g_init_attempted = 1;
+
+	g_ep = ulmk_ep_create();
+	if (g_ep == ULMK_EP_INVALID) {
+		return ULMK_TID_INVALID;
+	}
+```
 
 `ULMK_PRIVATE` places `g_ep` and the initialization guard in the component's
 memory domain. The guard records an attempt, not a successful start.
 Private to the component does not mean private to a thread.
 Both workers need the endpoint handle. Each can keep its own message on
 its stack. Passing a handle also does not replace an access grant when one
-is required; see how the [multi-CPU servers](../../../silicon/silicon_smp_ipc/src/root_thread.c)
-create endpoints and grant clients access with `ulmk_ep_grant()`.
+is required; a multi-CPU server uses `ulmk_ep_grant()` for that.
 
 ## Trace the first exchange
 
 ![Ping waits, calls Pong and blocks; Pong receives, waits and replies, allowing Ping to print](../../assets/diagrams/ping-pong.en.png)
 
 [Draw.io source](../../assets/diagrams/ping-pong.en.drawio)
+
+<!-- example: ping_pong/src/ping_pong.c#exchange -->
+```c
+static void pong_entry(void *arg)
+{
+	ulmk_msg_t msg;
+	ulmk_msg_t reply;
+	ulmk_tid_t sender;
+
+	(void)arg;
+
+	for (;;) {
+		ulmk_ep_recv(g_ep, &msg, &sender);
+
+		board_timer_sleep_us(PING_PERIOD_US);
+
+		reply.label = PING_PONG_LABEL;
+		reply.words[0] = msg.words[0];
+		ulmk_ep_reply(sender, &reply);
+	}
+}
+
+static void ping_entry(void *arg)
+{
+	ulmk_msg_t msg;
+	uint32_t seq = 0u;
+
+	(void)arg;
+
+	for (;;) {
+		board_timer_sleep_us(PING_PERIOD_US);
+		msg.label = PING_PONG_LABEL;
+		msg.words[0] = seq++;
+		ulmk_ep_call(g_ep, &msg);
+
+		/* Count iterations, not the zero-based sequence echoed by Pong. */
+		print_round(seq);
+		board_timer_sleep_us(PING_PERIOD_US);
+	}
+}
+```
 
 1. `pong_entry` waits in `ulmk_ep_recv(g_ep, &msg, &sender)`. A successful
    receive supplies both the request and the caller's thread ID.
@@ -77,16 +128,30 @@ from the ready queue. A timing wheel groups pending expirations by tick.
 Expiry makes the thread ready; when it actually runs depends on scheduling.
 There is no dedicated timer server on this path.
 
-Compare the [LVGL loop](../../../lvgl_benchmark/src/app_benchmark.c):
-`lv_timer_handler()` runs due work and suggests the next delay. Zero means
-run again; no pending timer or a delay above 10 ms becomes a 5 ms sleep.
-The [clock callback](../../../lvgl_benchmark/src/port_tick.c) requests elapsed milliseconds from the root over IPC. Only the root reads
-TIM2. The clock service must sample the 32-bit counter at least once per
-wrap (about 17.9 seconds at 240 MHz). A clock request is not a sleep.
+Compare the LVGL loop: `lv_timer_handler()` runs due work and suggests the
+next delay. Zero means run again; no pending timer or a delay above 10 ms
+becomes a 5 ms sleep. The clock callback requests elapsed milliseconds from
+the root over IPC. Only the root reads TIM2. The clock service must sample
+the 32-bit counter at least once per wrap (about 17.9 seconds at 240 MHz).
+A clock request is not a sleep.
 
 ## Give your own component an entry point
 
-Use [the registration](../../../ping_pong/CMakeLists.txt) as a pattern.
+Use this registration as a pattern:
+
+<!-- example: ping_pong/CMakeLists.txt -->
+```cmake
+ulmk_component_register(
+    NAME         ping_pong
+    ENABLED      OFF
+    SOURCES
+        src/root_thread.c
+        src/ping_pong.c
+    INCLUDE_DIRS include
+    ROOT_THREAD
+)
+```
+
 Give a new directory its own `CMakeLists.txt`, a unique `NAME`, `ENABLED OFF`,
 `SOURCES` and any `INCLUDE_DIRS` or `REQUIRES`. Set `ROOT_THREAD` only if
 the component provides `ulmk_root_thread`. From that thread start services,
@@ -99,3 +164,10 @@ with the new name. For an existing task-based application, first compare
 the [FreeRTOS compatibility layer](../../../freertos/README.md).
 
 Next: [Provide the services the application expects](../porting/index.md).
+
+## Reference
+
+- [Ping and Pong](../../../ping_pong/src/ping_pong.c) · [Initializer](../../../ping_pong/include/ping_pong.h) · [Registration](../../../ping_pong/CMakeLists.txt)
+- [SMP IPC servers](../../../silicon/silicon_smp_ipc/src/root_thread.c)
+- [LVGL scenes](../../../lvgl_benchmark/src/app_benchmark.c) · [Clock](../../../lvgl_benchmark/src/port_tick.c)
+

@@ -37,7 +37,7 @@ python3 tools/dev.py build qemu --board boards/qemu_tc3xx
 ```
 
 O primeiro comando limpa o diretório de compilação do alvo escolhido,
-ignora a seleção de componentes salva e escolhe [uma aplicação](../../../ping_pong/CMakeLists.txt).
+ignora a seleção de componentes salva e escolhe apenas `ping_pong`.
 Espere aparecer `Build OK`. No host, o arquivo fica em
 `../build/ulipe-tricore-qemu_tc3xx/ulmk`. O segundo comando roda esse
 executável. Se já houver um ELF, `build qemu` pode pular a compilação
@@ -62,7 +62,7 @@ encerra a execução. Não há uma linha final com `PASS`.
 
 ## Entenda a pausa
 
-Em [ping_entry e pong_entry](../../../ping_pong/src/ping_pong.c), cada
+Em `ping_entry` e `pong_entry`, cada
 espera pede um segundo. Ping espera antes de fazer o pedido e Pong espera
 antes de responder. Ping imprime quando a chamada retorna. São duas esperas
 até a primeira linha. Só que Ping também espera **depois** de imprimir,
@@ -72,7 +72,14 @@ no host.
 
 ## Faça uma previsão e mude um valor
 
-No mesmo arquivo, troque `1000000u` por `250000u` em `PING_PERIOD_US`.
+Em `../ulmk_apps/ping_pong/src/ping_pong.c`, localize o período em microssegundos:
+
+<!-- example: ping_pong/src/ping_pong.c#period -->
+```c
+#define PING_PERIOD_US		1000000u
+```
+
+Troque `1000000u` por `250000u`.
 O que deve mudar? Repita **os dois comandos** de compilação e execução.
 Agora as esperas somam cerca de 500 ms até a primeira linha e 750 ms entre
 as seguintes. A contagem deve continuar começando em 1. Ao terminar, restaure
@@ -83,3 +90,7 @@ Se aparecer outro programa, confira o nome do alvo nos dois comandos e a
 três esperas antes de concluir que o programa travou.
 
 A seguir: [Escolha um exemplo gráfico](../user-guide/index.md).
+
+## Referência
+
+[Registro do componente](../../../ping_pong/CMakeLists.txt) · [Período e threads](../../../ping_pong/src/ping_pong.c)

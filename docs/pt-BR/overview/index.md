@@ -16,10 +16,29 @@ ou **IPC**.
 
 ## Comece pela primeira thread
 
-Abra a [rotina de partida completa](../../../ping_pong/src/root_thread.c).
 A aplicação não tem `main()`. O microkernel inicia uma única thread
 privilegiada em espaço de usuário, em `ulmk_root_thread(info)`. O argumento
 descreve o sistema na partida. Leia as três chamadas em ordem:
+
+<!-- example: ping_pong/src/root_thread.c -->
+```c
+/* SPDX-License-Identifier: MIT */
+/*
+ * Root thread — ulmk_apps/ping_pong standalone IPC demo.
+ */
+
+#include <ulmk/microkernel.h>
+#include <ping_pong.h>
+
+void board_services_init(const ulmk_boot_info_t *info);
+
+void ulmk_root_thread(const ulmk_boot_info_t *info)
+{
+	board_services_init(info);
+	ping_pong_init(info);
+	ulmk_thread_exit();
+}
+```
 
 1. `board_services_init(info)` prepara a saída de texto e as esperas temporizadas.
 2. `ping_pong_init(info)` cria o ponto de encontro entre pedidos e receptor
@@ -35,16 +54,15 @@ pode ter permissões que elas não precisam para executar o trabalho normal.
 
 ## Escolha o que entra no executável
 
-O [arquivo de compilação da raiz](../../../CMakeLists.txt) descobre os
+O sistema de compilação descobre os
 diretórios com `CMakeLists.txt` próprio. Com isso, cada **componente** fica
 disponível para seleção. A compilação do kernel reúne os escolhidos em um
 único executável (ELF). Selecione uma aplicação com `ROOT_THREAD` por imagem.
 Bibliotecas podem acompanhá-la sem definir outra entrada.
 
-Compare [ping_pong](../../../ping_pong/CMakeLists.txt) com
-[freertos](../../../freertos/CMakeLists.txt). O primeiro fornece um programa;
+Compare `ping_pong` com `freertos`. O primeiro fornece um programa;
 o segundo oferece funções de tarefas e filas para um programa usar. A
-[coleção silicon](../../../silicon/CMakeLists.txt) desce mais um nível:
+coleção `silicon` desce mais um nível:
 cada subdiretório contém um programa independente que verifica um aspecto
 do sistema.
 
@@ -60,14 +78,22 @@ Exemplo de organização. A lista de serviços e as regiões de memória depende
 
 Quer mudar o número devolvido? A mudança fica aqui. Quer mudar a forma como
 o controlador envia pixels à tela? Isso cabe ao driver. O que une os dois é
-um acordo sobre o significado de cada pedido. Na Linum, [display_hello](../../../display_hello/src/root_thread.c)
+um acordo sobre o significado de cada pedido. Por exemplo, `display_hello`
 abre `/dev/screen0`, mapeia a memória compartilhada e pinta um buffer.
 O cliente SCREEN pede ao servidor que o exiba. A aplicação não precisa
-dos registradores do controlador.
+dos registradores do controlador. Para o toque, o cliente INPUT fornece
+eventos. Os dois clientes vêm de `ulmk_userspace_drivers`; a placa fornece
+a implementação específica do hardware.
 
 **Exercício.** Bastaria selecionar `ping_pong` e `display_hello` para rodar os
-dois juntos? Confira o [segundo registro](../../../display_hello/CMakeLists.txt).
+dois juntos? Cada registro define `ROOT_THREAD`.
 Os dois querem assumir a partida. Para combinar os comportamentos, uma única
 root teria de iniciar ambos. Uma biblioteca não traz esse conflito.
 
 A seguir: [Veja a primeira rodada no QEMU](../getting-started/index.md).
+
+## Referência
+
+- [Partida](../../../ping_pong/src/root_thread.c) · [Descoberta](../../../CMakeLists.txt) · [Coleção silicon](../../../silicon/CMakeLists.txt)
+- [Registro do ping](../../../ping_pong/CMakeLists.txt) · [Biblioteca FreeRTOS](../../../freertos/CMakeLists.txt)
+- [Registro da tela](../../../display_hello/CMakeLists.txt) · [Aplicação cliente da tela](../../../display_hello/src/root_thread.c)
